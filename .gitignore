@@ -36,3 +36,7 @@ hs_err_pid*
 *.tfstate
 *.tfstate.*
 crash.log
+
+# --- Claude Code: personal, not shared ---
+CLAUDE.local.md
+.claude/settings.local.json
