@@ -10,11 +10,15 @@ Offerlens is a personal job-application tracker for software engineers. Applicat
 ## Read before changing anything
 | Topic | Source of truth |
 |---|---|
-| Architecture decisions | `docs/adr/` (ADR-001 … ADR-016; amendments at the bottom of each file win) |
+| Architecture decisions | `docs/adr/` (ADR-001 … ADR-016; how they change: `docs/adr/README.md`) |
 | Database design | `docs/schema/schema-v1-decisions.md`, `docs/schema/schema-v1.sql` |
 | Key SQL queries | `docs/schema/schema-v1-queries.sql` |
 
-If a task would contradict an ADR or the schema decisions, **stop and say so** instead of working around it. Architectural changes need a new or amended ADR in the same PR.
+If a task would contradict an ADR or the schema decisions, **stop and say so** instead of working around it. Architectural changes need a new or updated ADR in the same PR:
+- **A detail is stale, the decision stands:** edit the ADR in place and add a dated line under `## Revisions` at the bottom.
+- **The decision changes:** write a new ADR; mark the old one `Superseded by ADR-0xx` and leave its body as written.
+- **The decision is postponed:** set its status to `Deferred`, with one line of why.
+- ADRs link to `docs/schema/` for data-model details instead of repeating them.
 
 ## Layout
 ```
