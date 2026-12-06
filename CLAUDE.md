@@ -76,6 +76,7 @@ Don't add paid services, `min-instances`, or anything that pings the API or data
 Build only what's in v0. Not in v0 (roadmap): insights dashboard, URL fetching, resume parsing, fit analysis, email-driven updates, background job queue (`parse_jobs`, designed in ADR-010), account deletion, application archive/deadline/notes, companies table, 2FA, mobile layouts. If a request touches these, flag it rather than building it.
 
 ## Working style
+- Never edit, commit or push without the owner's explicit confirmation of that specific change; agreeing with a plan is not approval to apply it.
 - Explain the plan before large changes; keep diffs focused on the task.
 - When unsure about a product or design decision, ask rather than guess.
 - Prefer readable, explicit code over clever abstractions; this codebase is also a learning project.
