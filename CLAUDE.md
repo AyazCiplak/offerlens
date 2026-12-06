@@ -14,6 +14,8 @@ Offerlens is a personal job-application tracker for software engineers. Applicat
 | Database design | `docs/schema/schema-v1-decisions.md`, `docs/schema/schema-v1.sql` |
 | Key SQL queries | `docs/schema/schema-v1-queries.sql` |
 
+**One source of truth per fact.** Each fact lives in one place (the table above says where); other docs link to it instead of restating it. Short summaries (in this file, the README, ADR context) must name their source, and the source wins. When two places disagree, fix the copy or replace it with a link.
+
 If a task would contradict an ADR or the schema decisions, **stop and say so** instead of working around it. Architectural changes need a new or updated ADR in the same PR:
 - **A detail is stale, the decision stands:** edit the ADR in place and add a dated line under `## Revisions` at the bottom.
 - **The decision changes:** write a new ADR; mark the old one `Superseded by ADR-0xx` and leave its body as written.
