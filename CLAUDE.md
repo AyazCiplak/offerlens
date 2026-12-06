@@ -62,9 +62,9 @@ To be filled in during P2 as each part is scaffolded. Keep this section accurate
 Don't add paid services, `min-instances`, or anything that pings the API or database on a schedule (it keeps Neon and Cloud Run awake; ADR-015). Ask before adding any new external service or dependency.
 
 ## Git workflow
-- **Branches:** `<type>/SCRUM-<n>-<short-description>`, e.g. `feat/SCRUM-31-api-scaffold`.
+- **Branches:** `<type>/SCRUM-<n>-<short-description>` when the work has a Jira story (e.g. `feat/SCRUM-31-api-scaffold`), otherwise `<type>/<short-description>` (e.g. `docs/adr-amendments`).
 - **Commits:** Conventional Commits with a scope: `feat(api): …`, `fix(web): …`, `docs: …`, `ci: …`, `chore: …`, `test(api): …`, `refactor(…)`, `build(…)`. Breaking changes use `!`.
-- **Small PRs:** one Jira story per PR, with the SCRUM key in the title. `main` deploys to staging; tags `v*` deploy to production. Deploys happen only through the pipeline.
+- **Small, focused PRs:** one coherent change per PR. Story work carries its SCRUM key in the title; misc changes (doc amendments, fixes, cleanups) don't need a Jira story. Don't bundle unrelated changes. `main` deploys to staging; tags `v*` deploy to production. Deploys happen only through the pipeline.
 
 ## Scope
 Build only what's in v0. Not in v0 (roadmap): insights dashboard, URL fetching, resume parsing, fit analysis, email-driven updates, background job queue (`parse_jobs`, designed in ADR-010), account deletion, application archive/deadline/notes, companies table, 2FA, mobile layouts. If a request touches these, flag it rather than building it.
