@@ -110,14 +110,7 @@ CREATE TABLE applications (
   user_id            uuid        NOT NULL REFERENCES users (id),
   confirmed_at       timestamptz,                             -- NULL = draft
   title              text,
-  company_name       text,
-  -- Generated, so it can never drift from company_name.
-  -- Lowercase, trim, drop a trailing legal suffix (inc, llc, ltd, corp, corporation, co).
-  company_normalized text GENERATED ALWAYS AS (
-    btrim(regexp_replace(
-      lower(btrim(company_name)),
-      '[\s,]+(inc|llc|ltd|corp|corporation|co)\.?$', ''))
-  ) STORED,
+  company_name       text,                                    -- as entered or parsed; no normalised copy in v0
   location           text,
   work_arrangement   work_arrangement,                        -- NULL = unknown / not stated
   job_url            text,                                    -- stored, never fetched
@@ -216,9 +209,10 @@ CREATE POLICY application_events_owner ON application_events
 -- -----------------------------------------------------------------------------
 -- 8. Privileges for the app role (least privilege)
 -- -----------------------------------------------------------------------------
--- users: no DELETE (account deletion is not in v0). Identity columns can't change.
+-- users: no DELETE (account deletion is not in v0). Identity columns can't change,
+-- and display_name is written once at first sign-in (not editable in v0).
 GRANT SELECT, INSERT ON users TO offerlens_app;
-GRANT UPDATE (email, display_name, onboarding_completed_at, target_levels, preferred_locations)
+GRANT UPDATE (email, onboarding_completed_at, target_levels, preferred_locations)
   ON users TO offerlens_app;
 
 -- resumes: immutable files. Only metadata is updatable; no DELETE (soft delete).

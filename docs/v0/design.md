@@ -138,7 +138,7 @@ Exact DDL, policies and grants are in [`schema.sql`](schema.sql). Its appendix h
 #### `users`
 - `id`, `auth_subject` (Auth0 `sub`, unique), `email` (copy from Auth0 for display; written only when it changed), `display_name` (from Auth0/Google at first sign-in; not editable in v0), `onboarding_completed_at` (NULL = show onboarding; set when completed or skipped), `target_levels text[]` (`intern`, `new_grad_entry`, `mid`, `senior`, `staff_plus`; checked by the API), `preferred_locations text[]`, `created_at`, `updated_at`.
 - A row is created on first sign-in. Email and Google sign-ins with the same verified email are linked **in Auth0** (account linking), so each person has one `auth_subject`; there is no `user_identities` table.
-- The app role can't delete users or change `id` / `auth_subject`.
+- The app role can't delete users or change `id`, `auth_subject` or `display_name`.
 
 #### `resumes`
 - `id`, `user_id`, `label` (defaults to the file name; shown in lists and used as the download name), `object_key` (unique R2 key), `content_type`, `size_bytes`, `is_default`, `deleted_at`, `created_at`, `updated_at`. No `original_filename`.
@@ -147,10 +147,10 @@ Exact DDL, policies and grants are in [`schema.sql`](schema.sql). Its appendix h
 - Soft delete only: a deleted resume is hidden from the list and picker, applications keep their link, and the R2 object stays. No permanent delete in v0.
 
 #### `applications`
-- `id`, `user_id`, `confirmed_at` (NULL = draft), `title`, `company_name`, `company_normalized` (generated: lowercased, trimmed, a trailing legal suffix such as Inc. or LLC removed; [R3](#open-items)), `location`, `work_arrangement` (enum `onsite` / `hybrid` / `remote`; NULL = not stated), `job_url`, `raw_posting_text` (kept after confirming, for re-parsing; NULL for manual entries), `resume_id` (composite FK to `resumes`; set when marking applied), `created_at`, `updated_at`.
+- `id`, `user_id`, `confirmed_at` (NULL = draft), `title`, `company_name` (as entered or parsed), `location`, `work_arrangement` (enum `onsite` / `hybrid` / `remote`; NULL = not stated), `job_url`, `raw_posting_text` (kept after confirming, for re-parsing; NULL for manual entries), `resume_id` (composite FK to `resumes`; set when marking applied), `created_at`, `updated_at`.
 - `CHECK (confirmed_at IS NULL OR (title IS NOT NULL AND company_name IS NOT NULL))`: drafts may be empty, confirmed applications can't.
 - Index `(user_id, created_at)` for the dashboard order.
-- Deliberately absent: a company index, `deadline`, `notes`, `deleted_at` (hard delete) and `entry_method` (derivable from `raw_posting_text IS NOT NULL`).
+- Deliberately absent: a normalised company name and a company index (no v0 feature groups or filters by company; they arrive with the companies table), `deadline`, `notes`, `deleted_at` (hard delete) and `entry_method` (derivable from `raw_posting_text IS NOT NULL`).
 
 #### `event_types`
 - Global lookup; the app role can only read it. Rows are inserted and changed by migrations.
@@ -325,7 +325,6 @@ Not in v0:
 ## Open items
 | ID | Item |
 |---|---|
-| R3 | Company normalisation keeps ".com" ("Amazon.com, Inc." → `amazon.com`). Strip it too? |
 | P2 | Decide the API's Cloud Run billing mode; choose the Groq model; verify HikariCP lets Neon scale to zero; check Artifact Registry size and idle instance lifetime; check whether R2 needs a payment method; confirm tool versions against the Spring Boot release; choose the Java formatter for the API's format check. |
 
 ## Revisions
