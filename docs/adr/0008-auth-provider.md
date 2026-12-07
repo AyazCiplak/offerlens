@@ -28,7 +28,7 @@ Auth libraries inside Next.js (Auth.js, Better Auth) were excluded because they 
 - **Own `users` table:** `id` (UUID, used by RLS) and `auth_subject` (Auth0 `sub`, unique). A row is created on first sign-in.
 - **Connections:** Auth0 database connection (email + password, verification required) and a Google social connection.
 - **Separate Auth0 tenants** for staging and production.
-- **Emails:** sent through an external provider configured in Auth0 (A12). The built-in provider is for testing only.
+- **Emails:** Auth0 sends its own system emails (verification, password reset). The provider that delivers them is decided in ADR-009.
 
 ## Rationale
 - The best-known managed provider, with the most documentation and tutorials. The owner preferred it.
@@ -38,7 +38,6 @@ Auth libraries inside Next.js (Auth.js, Better Auth) were excluded because they 
 
 ## Consequences
 - **2FA later** needs a paid Auth0 plan or a switch (e.g. WorkOS, which includes MFA free). Recorded in the roadmap.
-- An external email provider is required for production (A12).
 - Free-tier limits to watch: 1-day log retention; Management API rate limits (2 req/s per third-party summary).
 - Vendor dependency is contained by our own `users` table and standard OIDC.
 
@@ -50,3 +49,6 @@ Auth libraries inside Next.js (Auth.js, Better Auth) were excluded because they 
 - Amazon Cognito pricing: https://aws.amazon.com/cognito/pricing/
 - Keycloak sizing: https://www.keycloak.org/high-availability/concepts-memory-and-cpu-sizing
 - Auth0 email providers: https://auth0.com/docs/customize/email/smtp-email-providers
+
+## Revisions
+- 2026-12-07: Email delivery now points to ADR-009, which chose Auth0's built-in provider for v0 (this ADR had said an external provider was required).

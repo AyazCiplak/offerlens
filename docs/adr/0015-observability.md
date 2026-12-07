@@ -4,11 +4,11 @@
 - **Date:** 2026-11-30
 - **Deciders:** owner
 - **Context:** project planning, decision A15 (full discussion kept in the planning notes)
-- **Depends on:** ADR-005 (Neon scale-to-zero), ADR-013 (Cloud Run, API on instance-based billing), ADR-014 (CI smoke tests, budget alert)
+- **Depends on:** ADR-005 (Neon scale-to-zero), ADR-013 (Cloud Run; API billing mode decided in P2), ADR-014 (CI smoke tests, budget alert)
 
 ## Context
 Brief §5's engineering bar lists structured logs, error tracking and health checks. The owner wants monitoring kept very minimal for v0. Two cost traps apply:
-- Cloud Run may keep an idle instance alive for up to 15 minutes. On instance-based billing (the API), that time is billed, so scheduled pings of the API would keep it running 24/7 and exceed the free tier (~2.6M vCPU-s/month at 5-minute pings vs 240k free; our arithmetic).
+- Cloud Run may keep an idle instance alive for up to 15 minutes. If the API is on instance-based billing (ADR-013 decides the mode in P2; it's required if the parse queue returns), that time is billed, so scheduled pings of the API would keep it running 24/7 and exceed the free tier (~2.6M vCPU-s/month at 5-minute pings vs 240k free; our arithmetic). On request-based billing pings cost little CPU, but any that touch the database keep Neon awake (next point).
 - Health checks that query the database would also keep Neon awake.
 - Cloud Monitoring alerting policies are billed per condition per month.
 
@@ -51,3 +51,6 @@ A production bug that takes long to trace; Error Reporting missing or mis-groupi
 - Google Cloud Observability pricing: https://cloud.google.com/stackdriver/pricing
 - Error Reporting: https://cloud.google.com/error-reporting
 - Sentry pricing: https://sentry.io/pricing/
+
+## Revisions
+- 2026-12-07: The API's billing mode is no longer fixed as instance-based (ADR-013 decides it in P2); the no-pings reasoning now covers both modes. The decision is unchanged.

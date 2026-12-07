@@ -15,7 +15,7 @@ Offerlens v0 needs auth, a CRUD API over an event log, tenant isolation at the d
 - **D. Any of the above + a Python worker:** only worth it once there is real ML.
 
 ## Decision
-**B.** The frontend is Next.js (to be confirmed in ADR for A3), with a separate Spring Boot API on a current Java LTS, backed by PostgreSQL.
+**B.** The frontend is Next.js (confirmed in ADR-003), with a separate Spring Boot API on a current Java LTS, backed by PostgreSQL.
 
 ## Rationale
 - Delivery risk stays low on the hardest layer (event log, tenant isolation, jobs) because it's in a stack the owner can deliver in.
@@ -34,3 +34,6 @@ Offerlens v0 needs auth, a CRUD API over an event log, tenant isolation at the d
 - Koyeb free instance: https://www.koyeb.com/docs/faqs/pricing
 - Cloud Run free tier: https://cloud.google.com/run/pricing
 - Oracle Always Free: https://docs.oracle.com/iaas/Content/FreeTier/resourceref.htm
+
+## Revisions
+- 2026-12-07: The frontend choice is confirmed by ADR-003 (was "to be confirmed").
