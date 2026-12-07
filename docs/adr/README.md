@@ -8,6 +8,7 @@ Each file records one decision: context, options considered, the decision and it
 | A fact or detail is stale, but the decision stands | Edit in place, and add a dated line under `## Revisions` at the bottom of the file |
 | The decision is reversed or replaced | Write a new ADR. The old one's status becomes `Superseded by ADR-0xx`; its body stays as written |
 | The decision is postponed | Set the status to `Deferred`, with one line of why |
+| Editorial only (typo, link, cross-reference) | Edit in place; no revision line needed |
 
 ADRs link to [`docs/schema`](../schema) for data-model details instead of repeating them, so they don't go stale when the schema changes.
 

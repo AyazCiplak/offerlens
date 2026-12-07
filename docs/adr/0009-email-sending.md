@@ -41,7 +41,7 @@ In v0 the only emails are Auth0 system emails: sign-up verification, password re
 4. The app needs its own emails (e.g. no-update nudges on the roadmap).
 
 ## Upgrade path
-Buy a domain (decided with A13), verify it in **Resend** (SPF/DKIM DNS records), then switch Auth0's email provider to Resend in its settings. No application code changes.
+Buy a domain (decided with ADR-013), verify it in **Resend** (SPF/DKIM DNS records), then switch Auth0's email provider to Resend in its settings. No application code changes.
 
 ## Consequences
 - Recorded as a risk in brief §7 (v1.1) and in the P1a cost table (the domain is the first potential non-zero cost).

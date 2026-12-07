@@ -20,14 +20,14 @@ Offerlens v0 needs auth, a CRUD API over an event log, tenant isolation at the d
 ## Rationale
 - Delivery risk stays low on the hardest layer (event log, tenant isolation, jobs) because it's in a stack the owner can deliver in.
 - The learning time goes to the layers my day-to-day work doesn't expose: Next.js/TypeScript, Postgres operations, cloud hosting, CI/CD and IaC.
-- The API boundary is clear and visible, with a typed contract (OpenAPI → generated TS client, see A4).
+- The API boundary is clear and visible, with a typed contract (OpenAPI → generated TS client, see ADR-004).
 - A is rejected because it hides the layers the project exists to build. D is deferred to the roadmap.
 
 ## Consequences
-- There are two languages and toolchains (TS/pnpm, Java/Gradle), so the repo layout (A2) and contract tooling (A4) must keep them in step.
-- **Hosting:** a JVM API doesn't fit comfortably on 512 MB / 0.1 vCPU free instances (Render, Koyeb free). A13 candidates are Google Cloud Run (scales to zero, cold starts) and an Oracle Cloud Always Free Arm VM (always on, self-managed).
-- **Jobs:** on a scale-to-zero host, an in-process worker gets no CPU between requests. A9 has to account for this.
-- Auth (A8) can be hand-built with Spring Security or delegated to a provider. Either way the API validates the identity.
+- There are two languages and toolchains (TS/pnpm, Java/Gradle), so the repo layout (ADR-002) and contract tooling (ADR-004) must keep them in step.
+- **Hosting:** a JVM API doesn't fit comfortably on 512 MB / 0.1 vCPU free instances (Render, Koyeb free). ADR-013's candidates were Google Cloud Run (scales to zero, cold starts) and an Oracle Cloud Always Free Arm VM (always on, self-managed).
+- **Jobs:** on a scale-to-zero host, an in-process worker gets no CPU between requests. ADR-010 has to account for this.
+- Auth (ADR-008) can be hand-built with Spring Security or delegated to a provider. Either way the API validates the identity.
 
 ## Sources (researched 2026-11-28)
 - Render free tier: https://render.com/docs/free

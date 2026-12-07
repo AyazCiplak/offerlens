@@ -39,7 +39,7 @@ Volume is tens of MB in total. Must be $0.
 - Postgres `bytea` was workable for one small resume, but a second store would still be needed for backups, and object storage + signed URLs is the industry pattern.
 
 ## Consequences
-- An extra account and credentials (Cloudflare), kept in managed secrets per environment (A14).
+- An extra account and credentials (Cloudflare), kept in managed secrets per environment (ADR-014).
 - Objects are never deleted in v0, so storage only grows (tens of MB, far below the free tier). Account deletion and a per-user resume limit are on the roadmap; when they arrive, they must delete the user's objects too.
 - Verify at setup whether enabling R2 requires a payment method on file.
 - Integration tests use an S3-compatible local container (e.g. MinIO) in CI, never real R2.

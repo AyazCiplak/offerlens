@@ -17,7 +17,7 @@ Offerlens v0 is a logged-in, desktop-only, data-dense app with no SEO needs. All
 ## Decision
 **Option 1.** Next.js App Router + TypeScript + Tailwind CSS + shadcn/ui.
 
-**Boundary rule:** Next.js holds no business logic and never touches the database. All data goes through the Spring API via the generated client (A4). The Next.js server renders pages, holds the session, and forwards calls to the API.
+**Boundary rule:** Next.js holds no business logic and never touches the database. All data goes through the Spring API via the generated client (ADR-004). The Next.js server renders pages, holds the session, and forwards calls to the API.
 
 ## Rationale
 - **Security:** the session lives in an httpOnly cookie on the Next.js server, so access tokens never reach browser JavaScript. Browser-to-API calls go to the same origin, so cross-origin (CORS) setup is minimal.
@@ -28,10 +28,10 @@ Offerlens v0 is a logged-in, desktop-only, data-dense app with no SEO needs. All
 - Option 3 is rejected because it would split business logic between Next.js and Spring and blur ADR-001's boundary.
 
 ## Consequences
-- Two server runtimes to host and keep at $0/month (Node + JVM). A13 must cover both.
+- Two server runtimes to host and keep at $0/month (Node + JVM). ADR-013 must cover both.
 - More framework complexity than a SPA. Mitigated by the boundary rule and by not using server actions for domain logic.
 - Build Next.js as a standalone output / container so it can run on any Node host and isn't tied to one platform.
-- A8 is designed around the BFF holding the session cookie.
+- ADR-008 is designed around the BFF holding the session cookie.
 
 ## Revisit if
 The BFF layer turns out to add little and hosting the Node runtime threatens $0/month. In that case moving to a Vite SPA is cheap, because no business logic lives in Next.js.

@@ -20,6 +20,7 @@ If a task would contradict an ADR or the schema decisions, **stop and say so** i
 - **A detail is stale, the decision stands:** edit the ADR in place and add a dated line under `## Revisions` at the bottom.
 - **The decision changes:** write a new ADR; mark the old one `Superseded by ADR-0xx` and leave its body as written.
 - **The decision is postponed:** set its status to `Deferred`, with one line of why.
+- **Editorial only** (typo, link, cross-reference): edit in place; no revision line needed.
 - ADRs link to `docs/schema/` for data-model details instead of repeating them.
 
 ## Layout
