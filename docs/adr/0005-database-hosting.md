@@ -25,7 +25,7 @@ Postgres holds the event log, the source of truth. The host must be $0/month wit
 1. **Built in (Neon):** instant restore (point-in-time recovery) to any moment within the last **6 hours** (Free plan; capped at 1 GB of change history). No setup; the history window must stay above 0.
 2. **Ours:** a nightly scheduled CI job:
    - runs `pg_dump` against prod using a read-only role,
-   - compresses it and uploads it to object storage, ideally with a different provider than Neon (bucket chosen in A11),
+   - compresses it and uploads it to object storage, ideally with a different provider than Neon (bucket chosen in ADR-012),
    - keeps about 30 daily and 12 monthly copies,
    - plus a **monthly restore test**: load the latest dump into a throwaway Postgres and run sanity queries.
 
@@ -40,10 +40,10 @@ Postgres holds the event log, the source of truth. The host must be $0/month wit
 - **Recovery:** mistakes noticed within 6 hours can be restored to the second. After that, restore from the latest nightly dump and lose up to a day of changes.
 - **Compute budget:** 100 CU-hours/month is about 400 active hours at 0.25 CU (our arithmetic). Fine for one user, but not 24/7, so scale-to-zero must work.
 - **Connection pool (verify in P2):** HikariCP idle connections may keep compute awake. Use `minimumIdle=0`, a short idle timeout and Neon's pooled connection string, then confirm compute usage after the first week.
-- The first request after idle has a small wake-up delay on top of any API cold start (A13).
-- Storage cap is 1 GB per project. Resumes go to object storage (A11), so the event log stays far below this.
+- The first request after idle has a small wake-up delay on top of any API cold start (ADR-013).
+- Storage cap is 1 GB per project. Resumes go to object storage (ADR-012), so the event log stays far below this.
 - If a free-plan limit is hit, compute is suspended until the next month. Data is kept.
-- The backup workflow and its storage are part of A11/A14 and the cost table.
+- The backup workflow and its storage are part of ADR-012/ADR-014 and the cost table.
 
 ## Sources
 - Neon Free plan: https://neon.com/faqs/free-plan-limits-and-quotas · https://neon.com/pricing

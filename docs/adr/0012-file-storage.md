@@ -8,7 +8,7 @@
 
 ## Context
 Two storage needs:
-1. **Resume files:** v0 lets a user upload, view and replace one file. Private and tenant-scoped.
+1. **Resume files:** a user keeps several resumes (PDF/DOCX), optionally one as the default. Private and tenant-scoped. The resume model is defined in [`docs/schema`](../schema).
 2. **Nightly database exports** (ADR-005): must live outside Neon, ideally with a different provider.
 
 Volume is tens of MB in total. Must be $0.
@@ -27,9 +27,9 @@ Volume is tens of MB in total. Must be $0.
 - **Buckets:**
   - `offerlens-files-staging` and `offerlens-files-prod`: private; object keys `users/{userId}/resume/{uuid}.{ext}`.
   - `offerlens-backups`: nightly `pg_dump` files; write-only credentials for the CI job; lifecycle rules apply ~30 daily + 12 monthly retention.
-- **Upload:** multipart through the Spring API, which validates type (PDF/DOCX) and size (≤ 5 MB) and checks ownership, then writes to R2 via the AWS SDK for Java v2 (endpoint override). The object key is stored on `resumes.file_path`.
+- **Upload:** multipart through the Spring API, which validates type (PDF/DOCX) and size (≤ 5 MB) and checks ownership, then writes to R2 via the AWS SDK for Java v2 (endpoint override). The object key is recorded on the resume's row.
 - **View:** a presigned GET URL valid for ~5 minutes, issued only after app + RLS ownership checks.
-- **Replace:** upload the new object, update the row, delete the old object.
+- **Immutable objects:** a resume's file is never overwritten. A new version is a new upload with a new key; keys are never reused. Deleting a resume in the app hides it but keeps the object.
 - Resumes are **never sent to an LLM** in v0.
 
 ## Rationale
@@ -39,8 +39,8 @@ Volume is tens of MB in total. Must be $0.
 - Postgres `bytea` was workable for one small resume, but a second store would still be needed for backups, and object storage + signed URLs is the industry pattern.
 
 ## Consequences
-- An extra account and credentials (Cloudflare), kept in managed secrets per environment (A14).
-- Deleting a user (export/delete requirement) must also delete their objects. That's covered by a data-deletion routine and test.
+- An extra account and credentials (Cloudflare), kept in managed secrets per environment (ADR-014).
+- Objects are never deleted in v0, so storage only grows (tens of MB, far below the free tier). Account deletion and a per-user resume limit are on the roadmap; when they arrive, they must delete the user's objects too.
 - Verify at setup whether enabling R2 requires a payment method on file.
 - Integration tests use an S3-compatible local container (e.g. MinIO) in CI, never real R2.
 
@@ -49,3 +49,6 @@ Volume is tens of MB in total. Must be $0.
 - Backblaze B2 pricing: https://www.backblaze.com/cloud-storage/pricing
 - Google Cloud free tier: https://cloud.google.com/free
 - Oracle Always Free resources: https://docs.oracle.com/iaas/Content/FreeTier/resourceref.htm
+
+## Revisions
+- 2026-12-06: Brought in line with schema v1: several immutable resumes instead of one replaceable file; key on the resume's row (was `resumes.file_path`); objects are kept on delete; account deletion is not in v0.

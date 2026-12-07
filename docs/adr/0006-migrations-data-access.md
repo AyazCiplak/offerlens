@@ -30,7 +30,7 @@ The schema must evolve safely and identically across local, CI, staging and prod
 
 ## Consequences
 - **No compile-time SQL checks.** A renamed column surfaces when a query runs, so integration tests per query are mandatory. A repository method without a test doesn't merge (CLAUDE.md rule + review).
-- Repositories are the single place for SQL, which also makes tenant scoping (A7) enforceable and reviewable.
+- Repositories are the single place for SQL, which also makes tenant scoping (ADR-007) enforceable and reviewable.
 - Typed chain: migration → *(SQL, guarded by tests)* → Java records → OpenAPI → TS client.
 - Destructive schema changes follow **expand → migrate → contract** across releases.
 - **Revisit:** jOOQ can be adopted later one repository at a time if SQL-string bugs get past the tests.

@@ -10,11 +10,18 @@ Offerlens is a personal job-application tracker for software engineers. Applicat
 ## Read before changing anything
 | Topic | Source of truth |
 |---|---|
-| Architecture decisions | `docs/adr/` (ADR-001 … ADR-016; amendments at the bottom of each file win) |
+| Architecture decisions | `docs/adr/` (ADR-001 … ADR-016; how they change: `docs/adr/README.md`) |
 | Database design | `docs/schema/schema-v1-decisions.md`, `docs/schema/schema-v1.sql` |
 | Key SQL queries | `docs/schema/schema-v1-queries.sql` |
 
-If a task would contradict an ADR or the schema decisions, **stop and say so** instead of working around it. Architectural changes need a new or amended ADR in the same PR.
+**One source of truth per fact.** Each fact lives in one place (the table above says where); other docs link to it instead of restating it. Short summaries (in this file, the README, ADR context) must name their source, and the source wins. When two places disagree, fix the copy or replace it with a link.
+
+If a task would contradict an ADR or the schema decisions, **stop and say so** instead of working around it. Architectural changes need a new or updated ADR in the same PR:
+- **A detail is stale, the decision stands:** edit the ADR in place and add a dated line under `## Revisions` at the bottom.
+- **The decision changes:** write a new ADR; mark the old one `Superseded by ADR-0xx` and leave its body as written.
+- **The decision is postponed:** set its status to `Deferred`, with one line of why.
+- **Editorial only** (typo, link, cross-reference): edit in place; no revision line needed.
+- ADRs link to `docs/schema/` for data-model details instead of repeating them.
 
 ## Layout
 ```
@@ -62,14 +69,15 @@ To be filled in during P2 as each part is scaffolded. Keep this section accurate
 Don't add paid services, `min-instances`, or anything that pings the API or database on a schedule (it keeps Neon and Cloud Run awake; ADR-015). Ask before adding any new external service or dependency.
 
 ## Git workflow
-- **Branches:** `<type>/SCRUM-<n>-<short-description>`, e.g. `feat/SCRUM-31-api-scaffold`.
+- **Branches:** `<type>/SCRUM-<n>-<short-description>` when the work has a Jira story (e.g. `feat/SCRUM-31-api-scaffold`), otherwise `<type>/<short-description>` (e.g. `docs/adr-amendments`).
 - **Commits:** Conventional Commits with a scope: `feat(api): …`, `fix(web): …`, `docs: …`, `ci: …`, `chore: …`, `test(api): …`, `refactor(…)`, `build(…)`. Breaking changes use `!`.
-- **Small PRs:** one Jira story per PR, with the SCRUM key in the title. `main` deploys to staging; tags `v*` deploy to production. Deploys happen only through the pipeline.
+- **Small, focused PRs:** one coherent change per PR. Story work carries its SCRUM key in the title; misc changes (doc amendments, fixes, cleanups) don't need a Jira story. Don't bundle unrelated changes. `main` deploys to staging; tags `v*` deploy to production. Deploys happen only through the pipeline.
 
 ## Scope
 Build only what's in v0. Not in v0 (roadmap): insights dashboard, URL fetching, resume parsing, fit analysis, email-driven updates, background job queue (`parse_jobs`, designed in ADR-010), account deletion, application archive/deadline/notes, companies table, 2FA, mobile layouts. If a request touches these, flag it rather than building it.
 
 ## Working style
+- Never edit, commit or push without the owner's explicit confirmation of that specific change; agreeing with a plan is not approval to apply it.
 - Explain the plan before large changes; keep diffs focused on the task.
 - When unsure about a product or design decision, ask rather than guess.
 - Prefer readable, explicit code over clever abstractions; this codebase is also a learning project.

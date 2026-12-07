@@ -27,7 +27,7 @@ Two server runtimes need $0 hosting: the Next.js BFF (Node) and the Spring Boot 
 | staging | `offerlens-web-staging` | `offerlens-api-staging` | Neon `offerlens-staging` | Auth0 staging tenant | R2 `offerlens-files-staging` | Every merge to `main` |
 | prod | `offerlens-web-prod` | `offerlens-api-prod` | Neon `offerlens-prod` | Auth0 prod tenant | R2 `offerlens-files-prod` | Tag `v*` |
 
-- **API services: instance-based billing** (CPU allocated while the instance is up; still scales to zero). Required by ADR-010's after-commit background thread, which would be starved of CPU under request-based billing.
+- **API services: billing mode decided in P2.** v0 parses synchronously (ADR-010 is deferred), so request-based billing works. If the parse queue is reintroduced, the API needs **instance-based billing** (CPU allocated while the instance is up; still scales to zero), because ADR-010's after-commit background thread would be starved of CPU under request-based billing.
 - **Web services:** request-based billing.
 - **No min-instances** anywhere (an always-on instance would exceed the free tier).
 - **Cold starts:** Spring CDS (Boot 3.3+) + Cloud Run startup CPU boost; GraalVM native image as a later learning item; skeleton UI on slow first requests.
@@ -52,5 +52,5 @@ Two server runtimes need $0 hosting: the Next.js BFF (Node) and the Spring Boot 
 - Cloudflare Workers limits: https://developers.cloudflare.com/workers/platform/limits/
 - Oracle Always Free: https://docs.oracle.com/iaas/Content/FreeTier/resourceref.htm
 
-## Amendment (2026-12-02)
-ADR-010 is deferred: v0 parses synchronously, so the API **no longer requires instance-based billing** in v0. Billing mode for the API is revisited in P2 (request-based is now an option); instance-based returns if the parse queue is reintroduced.
+## Revisions
+- 2026-12-02: ADR-010 deferred (v0 parses synchronously), so the API no longer requires instance-based billing in v0; its billing mode is decided in P2. Previously: instance-based billing required. (Recorded as an amendment; folded into the Decision section on 2026-12-06.)

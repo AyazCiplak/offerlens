@@ -1,13 +1,13 @@
 # ADR-010: Background jobs — Postgres jobs table, request-driven worker (no polling)
 
-- **Status:** Deferred to after v0 (2026-12-02). v0 parses synchronously; this design (as refined in `docs/schema/schema-v1-decisions.md` § `parse_jobs`) is the plan for reintroducing the queue.
+- **Status:** Deferred to after v0 (2026-12-02): the owner chose synchronous parsing for v0 (schema decision D6a in `docs/schema/schema-v1-decisions.md`). This ADR is the plan for reintroducing the queue.
 - **Date:** 2026-11-30
 - **Deciders:** owner
 - **Context:** project planning, decision A9 (full discussion kept in the planning notes)
 - **Depends on:** ADR-005 (Neon scale-to-zero), ADR-006 (JdbcClient), ADR-007 (RLS)
 
 ## Context
-Paste-to-parse calls an LLM, which can be slow or fail, so it runs as a background job with retries and falls back to the manual form (P0). The engineering bar requires idempotent jobs with retries. v0 has one job type (`parse_posting`) and very low volume.
+Paste-to-parse calls an LLM, which can be slow or fail, so it runs as a background job with retries and falls back to the manual form (P0). The engineering bar requires idempotent jobs with retries. There is one job type (parsing a posting) and very low volume.
 Neon's compute suspends after 5 idle minutes and the Free plan includes 100 CU-hours a month. A worker querying more often than every 5 minutes keeps compute awake 24/7: about 730 h × 0.25 CU ≈ 182 CU-hours, over budget (our arithmetic). Neon's pooler doesn't support `LISTEN/NOTIFY`.
 
 ## Options considered
@@ -18,11 +18,11 @@ Neon's compute suspends after 5 idle minutes and the Free plan includes 100 CU-h
 
 ## Decision
 **Option 1, with no polling worker.**
-- **Table:** `jobs(id, user_id, kind, payload jsonb, status, attempts, max_attempts, run_at, locked_until, last_error, created_at, finished_at)`, with RLS like other private tables and a unique key per (kind, application) for idempotency.
+- **Table:** `parse_jobs`, one row per draft application, with RLS like other private tables. Its columns and lifecycle (retry resets the row; the row is deleted when the draft is confirmed) are defined in `docs/schema/schema-v1-decisions.md` § `parse_jobs`.
 - **Enqueue:** in the same transaction that creates the application and stores the raw text (outbox pattern).
 - **Run:** after commit, an in-process executor claims the job with `UPDATE … WHERE id = (SELECT id … FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`.
 - **LLM call outside any database transaction.** Then one short transaction saves the parsed fields and marks the job done. Duplicates find it done and exit.
-- **Retries:** max 3 attempts, backoff via `run_at` (e.g. 10 s, 20 s, 40 s). Due retries and expired `locked_until` claims are swept **on incoming requests**, including the "Parsing…" screen's status polls.
+- **Retries:** max 3 attempts, with backoff (e.g. 10 s, 20 s, 40 s). Due retries and expired claims are swept **on incoming requests**, including the "Parsing…" screen's status polls.
 - **Failure:** `failed` → the UI shows the manual form, prefilled with the pasted text.
 
 ## Rationale
@@ -35,17 +35,16 @@ Neon's compute suspends after 5 idle minutes and the Free plan includes 100 CU-h
 
 ## Consequences
 - **Jobs only progress while the app is in use.** Fine for parsing (the user is waiting on screen). Any unattended job (e.g. scheduled re-parses) needs a push queue (option 3) or an always-on host.
-- If the API instance stops mid-job, the job is reclaimed after `locked_until` on the next request.
-- Integration tests cover claim-once under concurrency, retry and backoff, failure → manual fallback, and the cross-user RLS checks on `jobs`.
+- If the API instance stops mid-job, the job is reclaimed once its claim expires, on the next request.
+- **Cloud Run billing (ADR-013):** under request-based billing an instance only gets CPU while handling a request, so the after-commit thread would stall once the response is sent. While the queue exists, **the API service must use instance-based billing** (CPU allocated while the instance is up; it still scales to zero). Alternatives considered: running the job inside a client-triggered request (`POST /jobs/{id}/run`), and AWS Lambda per job (rejected: a second cloud, split code).
+- Integration tests cover claim-once under concurrency, retry and backoff, failure → manual fallback, and the cross-user RLS checks on `parse_jobs`.
 - **Upgrade path:** keep the table as an outbox and forward to SQS or Cloud Tasks if volume or consumers grow.
-
-## Amendment (2026-11-30, from ADR-013)
-The API runs on Google Cloud Run. Under Cloud Run's default **request-based billing**, an instance only gets CPU while handling a request, so the after-commit background thread would stall once the response is sent. **The API service must use instance-based billing** (CPU allocated while the instance is up; it still scales to zero). That keeps this design unchanged. Considered alternatives: running the job inside a client-triggered request (`POST /jobs/{id}/run`), and AWS Lambda per job (rejected: a second cloud, split code).
 
 ## Sources
 - Neon Free plan limits (5-min scale-to-zero, 100 CU-hours): https://neon.com/faqs/free-plan-limits-and-quotas
 - Neon pooler limitations (no LISTEN/NOTIFY): https://neon.com/docs/connect/connection-pooling
 
-## Amendment (2026-12-02): deferred for v0
-The owner chose **synchronous parsing for v0**: the request saves the draft, calls Groq outside any database transaction (with at most one quick in-request retry), and writes the parsed fields into the draft; failures leave the draft in a "parse failed" state with manual retry. No job table, outbox, claims or sweep in v0.
-**Reintroduction plan:** the `parse_jobs` design in `docs/schema/schema-v1-decisions.md` (table renamed from `jobs`, no `kind`, single `available_at` lease/backoff column, retry resets the row, row deleted on confirm). The `PostingParser` interface (ADR-011) is unchanged; the API returns to instance-based billing (ADR-013).
+## Revisions
+- 2026-11-30: On Cloud Run, this design needs the API on instance-based billing (from ADR-013); now under Consequences.
+- 2026-12-02: Deferred: v0 parses synchronously (schema decision D6a). The reintroduction plan renames the table `parse_jobs`, drops the `kind` column, and moves its columns and lifecycle to the schema decisions. The `PostingParser` interface (ADR-011) is unchanged.
+- 2026-12-07: Both of the above had been recorded as `## Amendment` sections; folded into the status line, Context, Decision and Consequences.

@@ -4,10 +4,10 @@
 - **Date:** 2026-11-30
 - **Deciders:** owner
 - **Context:** project planning, decision A10 (full discussion kept in the planning notes)
-- **Depends on:** ADR-010 (background jobs and retries)
+- **Depends on:** ADR-010 (deferred: v0 parses synchronously)
 
 ## Context
-Paste-to-parse extracts title, company, location and (if present) deadline from pasted posting text. Success criterion 4: on 10 postings from different ATSs, ≥ 8 correct with no edits; the rest fall back cleanly to the manual form. Constraints: $0; a swappable provider interface; no live LLM calls in CI; postings may go to free tiers, but resumes and emails never go to a provider that trains on inputs. In v0 only posting text is sent. Volume: a few postings a day, about 1–3k tokens in and ~150 out each.
+Paste-to-parse extracts title, company, location and work arrangement from pasted posting text. Success criterion 4: on 10 postings from different ATSs, ≥ 8 correct with no edits; the rest fall back cleanly to the manual form. Constraints: $0; a swappable provider interface; no live LLM calls in CI; postings may go to free tiers, but resumes and emails never go to a provider that trains on inputs. In v0 only posting text is sent. Volume: a few postings a day, about 1–3k tokens in and ~150 out each.
 
 ## Options considered (researched 2026-11-30)
 | | Free limits | Trains on inputs | Structured output |
@@ -21,11 +21,11 @@ Self-hosted models were excluded for production (no free host has the resources)
 
 ## Decision
 **Groq Free.**
-- **Interface:** `PostingParser.parse(rawText) → ParsedPosting { title, company, location, deadline? }`.
+- **Interface:** `PostingParser.parse(rawText) → ParsedPosting { title, company, location?, workArrangement? }`.
   - `GroqPostingParser`: a hand-built Spring `RestClient` call to Groq's OpenAI-compatible endpoint, with `response_format: { type: json_schema, strict: true }`.
   - `FixturePostingParser`: canned responses for tests and CI; no network.
 - **Model:** a strict-mode-capable model (e.g. `openai/gpt-oss-20b` or `-120b`), chosen in P2 by running the criterion-4 eval set of 10 real postings. The model ID lives in config.
-- **Validation:** parse into a Java record; reject empty title or company; normalise location. A schema or validation failure counts as a failed attempt, so it retries (ADR-010) and then falls back to the manual form.
+- **Validation:** parse into a Java record; reject empty title or company; normalise location. A schema or validation failure counts as a failed attempt. v0 parses synchronously with at most one quick in-request retry; after that the draft waits for the user to retry, fill it in by hand or delete it (schema decision D6a).
 - **Data:** zero-data-retention enabled in Groq's data controls; only posting text is sent; raw text is stored on our side for re-parsing.
 - **Rate limiting:** a per-user daily parse limit (e.g. 20/day).
 
@@ -48,3 +48,6 @@ Self-hosted models were excluded for production (no free host has the resources)
 - Gemini API terms: https://ai.google.dev/gemini-api/terms
 - Cloudflare Workers AI pricing: https://developers.cloudflare.com/workers-ai/platform/pricing/
 - OpenRouter free limits (third party): https://blogs.novita.ai/free-llm-api-comparison-2026/
+
+## Revisions
+- 2026-12-07: `deadline` dropped from v0 and `workArrangement` added, matching the schema. Failure handling follows synchronous parsing (schema decision D6a); the ADR-010 queue and its retries are deferred.

@@ -34,6 +34,6 @@ CLAUDE.md, README.md
 
 ## Consequences
 - Setup docs and CI must handle two toolchains.
-- CI must filter by changed paths so a web-only change doesn't build the API, and the reverse. Separate per-app workflows and independent deploys are still possible (A14).
+- CI must filter by changed paths so a web-only change doesn't build the API, and the reverse. Separate per-app workflows and independent deploys are still possible (ADR-014).
 - When a contract change spans both apps, the API deploys first and stays backward compatible.
 - Revisit and add Nx if build times become a problem.
