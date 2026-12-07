@@ -1,0 +1,331 @@
+# Offerlens v0 design
+
+**Status:** Living document for v0 · **Last revised:** 2026-12-07
+
+How this document works:
+- It records what is decided for v0 and why. Change it by editing in place and adding a dated line under [Revisions](#revisions).
+- Code is the source of truth for *what* and *how*. When code implements a section, shrink that section to its rules and fill in its `Implemented in:` line.
+- [`schema.sql`](schema.sql) is the DDL draft; it is deleted once every v0 table exists as a Flyway migration. A later version's doc (`docs/v1/design.md`, …) covers only what that version changes.
+
+**Phases:** **P2** walking skeleton (repo setup, CI/CD, auth, first migration, staging deploy) · **P3** feature slices (resumes, applications, timeline) · **P4** harden and ship: all [success criteria](#success-criteria) pass, then tag `v0.1.0`.
+
+## v0 scope
+Offerlens is a personal job-application tracker for software engineers. Progress is stored as an **event log**, so the full history can be analysed later. It is a learning and end-to-end delivery project: visible, hand-built layers are preferred over services that hide them.
+
+- **Platform:** desktop-only web app.
+- **Cost:** $0/month on free tiers.
+- **Non-goals:** everything in [Deferred to later versions](#deferred-to-later-versions).
+
+### Features
+1. **Sign-in and profile**
+   - Email + password with verified email, and Google sign-in.
+   - Optional, skippable onboarding that sets preferences: target levels (multi-select: intern, new grad / entry, mid, senior, staff+) and preferred locations (a list).
+2. **Resumes**
+   - A list of resumes per user, with at most one **default** (shown on the dashboard).
+   - Upload, view, rename, set default, delete (hidden, not destroyed).
+   - Files are immutable: a new version is a new upload.
+   - When marking an application applied, the user picks the resume used (default preselected) or uploads a new one inline, which also adds it to their resumes.
+3. **Applications**
+   - A dashboard table showing each application's current stage, applied date and a "no update · N days" indicator.
+   - Two ways to add one: **paste the posting text** (parsed into a reviewable **draft**) or fill in a **manual form**.
+   - Fields: title, company, location (free text), work arrangement (onsite / hybrid / remote, optional), job URL (stored, never fetched).
+   - Drafts appear in the table as *ready to review* or *parse incomplete*, and can be re-parsed, filled in by hand or deleted.
+   - A draft is confirmed with **Save for later** (adds a Saved event) or **Mark applied** (adds an Applied event).
+   - Deleting an application is a hard delete after a confirmation dialog.
+4. **Timeline per application**
+   - Events of 11 types: Saved, Applied, Withdrawn, OA, Screening, Technical, Behavioural, Final, Other interview, Offer, Rejected.
+   - Each event has the date it was received (today or earlier, in the user's local date; default today) and one optional short `detail` (≤ 250 characters).
+   - Type, date and detail are editable. The user can reorder events that share a date. Deleting an event is a hard delete after a confirmation dialog.
+   - An application detail view shows the application's fields and its ordered timeline.
+5. **CI/CD** from day one: deploys to staging and production happen only through the pipeline.
+
+### Success criteria
+v0 is done when all of these pass (checked in P4):
+1. Live at a production URL; every deploy goes through CI/CD.
+2. Every PR runs lint, type-check, tests and build; `main` → staging; tagged release → production; migrations run in the pipeline.
+3. The owner logs ≥ 20 real or realistic applications over ≥ 2 weeks with no spreadsheet on the side.
+4. On 10 pasted postings from different applicant tracking systems, ≥ 8 get title, company and location right with no edits; the rest fall back cleanly to manual entry.
+5. One SQL query rebuilds each application's ordered timeline.
+6. An automated test proves user A can't read or change user B's data.
+7. README with an architecture diagram, design docs, and local setup in under 10 minutes.
+8. Runs at $0/month.
+
+## Architecture overview
+The diagram is in the [README](../../README.md#architecture).
+
+- **Browser → web app** ([Next.js BFF](#web-app) on Cloud Run). The browser holds only a session cookie.
+- **Web app → Auth0** for sign-in, and **→ API** server-to-server with the user's access token, through the generated client.
+- **API** ([Spring Boot](#api-and-contract) on Cloud Run) owns all business logic and data. It validates tokens against [Auth0](#auth-and-email), reads and writes [Postgres on Neon](#data) under row-level security, stores resumes in [Cloudflare R2](#file-storage), and sends posting text to [Groq](#paste-to-parse).
+- **GitHub Actions** builds each image once and promotes it from staging to production, runs the Flyway migrations, and writes the nightly database backup to R2 ([CI/CD](#cicd-and-infrastructure)).
+
+**Why this split:** Spring Boot is the owner's strongest stack, so the hardest layer (event log, tenant isolation) carries little delivery risk, and the learning time goes to Next.js, Postgres operations, cloud hosting, CI/CD and infrastructure as code. A backend-as-a-service was rejected because it hides the layers this project exists to build.
+
+## Repository and tooling
+- **One monorepo:** `apps/web` (Next.js), `apps/api` (Spring Boot), `packages/api-client` (generated TypeScript client), `infra/` (Terraform), `docs/` (one design doc per version).
+- **Native tooling:** pnpm workspaces + Gradle (Kotlin DSL); no Nx or Turborepo. CI jobs are path-filtered per app.
+- **Why:** a contract change (API → spec → client → UI) lands and is tested in one PR, with no client package to publish. A build orchestrator only pays off with many packages.
+- **Public GitHub repository:** secret scanning and push protection on; Dependabot alerts and security updates on. A `.github/dependabot.yml` for routine version updates is planned in P2.
+- **Why public:** on GitHub Free, unlimited Actions minutes and the production approval gate are available only to public repositories.
+
+Implemented in: — (not yet)
+
+## Web app
+- Next.js (App Router) + TypeScript + Tailwind + shadcn/ui, as a **thin UI + backend-for-frontend (BFF)**: it renders pages, holds the session and forwards calls. **No business logic and no database access**; server actions and route handlers never do domain work.
+- Runs the Auth0 OIDC sign-in (authorization code + PKCE) and keeps the session in an **httpOnly cookie**. Access tokens never reach browser JavaScript.
+- Calls the API server-to-server, only through `packages/api-client`.
+- Built as a Next.js standalone container.
+- **Why:** a cookie-held session keeps tokens out of the browser, server components fetch from the API close to it, and all logic stays in one place (the API).
+
+Implemented in: — (not yet)
+
+## API and contract
+- **Stack:** Spring Boot (latest stable 4.x at scaffold time) on Java 25 (LTS), built with Gradle (Kotlin DSL). Base package: `com.offerlens.api`. Tool versions are confirmed against the Spring Boot release in P2.
+- The API owns all business logic and all data access ([Data](#data)).
+- **Code-first OpenAPI:**
+  - springdoc generates `apps/api/openapi.json` from controllers and DTOs; it is committed. Nullability and required fields are annotated in Java so the generated types are accurate.
+  - `packages/api-client` uses `openapi-typescript` (generated `schema.d.ts`, committed, never hand-edited) and `openapi-fetch` for typed calls.
+- **Contract checks in CI:** regenerate the spec and the client and fail on any diff; lint the spec with Spectral; run a breaking-change check (oasdiff) against `main`. The PR label `api-breaking-ok` overrides the breaking-change check.
+- **Versioning:** `/api/v1` prefix; additive changes only; a breaking change needs `/api/v2`. The API deploys before the web app.
+- **Errors:** RFC 9457 Problem Details (`application/problem+json`).
+- **Why code-first:** Java is the one hand-written source and everything else is generated, so the web app and API can't drift silently. Spec-first pays off when many consumer teams agree on a contract; this API has one consumer.
+
+Implemented in: — (not yet)
+
+## Data
+
+### Hosting and backups
+- **Neon Free Postgres**, one project per environment (`offerlens-staging`, `offerlens-prod`) in AWS `us-west-2`. CI never uses Neon.
+- **Scale to zero:** the HikariCP pool must let Neon suspend when idle: `minimumIdle=0`, a short idle timeout, and Neon's pooled connection string. Verify in P2.
+- **Backups, three layers:**
+  1. Neon's built-in point-in-time restore covers the last 6 hours.
+  2. A nightly `pg_dump` of prod (read-only role) goes to R2 `offerlens-backups`; about 30 daily and 12 monthly copies are kept.
+  3. A monthly automated restore test loads the latest dump into a throwaway Postgres and runs sanity queries.
+
+  A mistake noticed after 6 hours is restored from the latest dump, losing up to a day of changes.
+- **Why Neon:** managed, no expiry, no manual-resume pause, and it wakes from scale-to-zero in a few hundred milliseconds.
+
+### Migrations
+- Flyway, plain SQL, in `apps/api/src/main/resources/db/migration`, named `V<n>__<description>.sql`.
+- The pipeline applies them as the owner role `offerlens_owner` **before** the new API deploys. The app only validates the schema version on startup.
+- Never edit a merged migration: forward-only, and breaking changes go expand → migrate → contract.
+- Tables arrive slice by slice: P2 = helpers, grants and `users`; P3 = `resumes`, `applications`, `event_types` + `application_events`. Each slice carries its own tables' row-level security and grants.
+- The roles `offerlens_owner` and `offerlens_app` are created once per Neon project from a runbook, not by a migration.
+
+### Data access
+- Spring `JdbcClient`, one repository class per aggregate. SQL lives only in repositories (Java text blocks) and maps to Java records. No JPA/Hibernate.
+- There are no compile-time SQL checks, so every repository method is integration-tested ([Testing](#testing)).
+- **Why:** JPA's strengths (object graphs, cascading saves) barely matter for an append-mostly event log, and its generated SQL sits exactly on the queries this app depends on. With `JdbcClient` any Postgres feature is written directly.
+
+### Tenant isolation
+Private tables hold one user's data: `users`, `resumes`, `applications`, `application_events`. `event_types` is global. Isolation is enforced twice:
+- **App level:** every repository method on a private table takes a `UserId` and filters by `user_id`. There are no unscoped methods for private tables.
+- **Database level:** row-level security is **enabled and forced** on every private table, with policies of the form `user_id = app_user_id()` for reads and writes. A new private table gets its policy in the same migration.
+- **Per request:** each request's transaction starts with `SELECT set_config('app.user_id', ?, true)`, through one shared helper. The setting is transaction-local, so it works with Neon's transaction-mode pooler.
+- **Fail closed:** `app_user_id()` uses `NULLIF(current_setting('app.user_id', true), '')`, so an unset or reset value matches no rows instead of erroring. (After a transaction-local value ends, a pooled connection reads it as `''`, which would fail a `uuid` cast.)
+- **Roles:** the API connects as `offerlens_app`: not the owner, no `BYPASSRLS`, least-privilege grants (exact grants in [`schema.sql`](schema.sql), section 8). A job that works across users would need its own, explicitly named role.
+- **Sign-in exception:** before our `users.id` is known, the API sets `app.auth_subject` from the validated token (read by `app_auth_subject()`), and the `users` policy also matches on `auth_subject`. Only that sign-in helper sets `app.auth_subject`.
+- **Why both layers:** each covers the other's failures. A forgotten `WHERE` is blocked by RLS; a connection that bypasses RLS (the owner, `pg_dump`) or a table missing its policy is still scoped by the app. App-level checks also give clean 404s.
+
+### Data model
+Exact DDL, policies and grants are in [`schema.sql`](schema.sql). Its appendix holds the key queries, including the timeline queries for success criterion 5.
+
+**Conventions**
+- Primary keys are UUIDv7, generated in Java. Exception: `event_types` is keyed by its text `code`.
+- Child private tables repeat `user_id`, guarded by a composite foreign key to the parent's `UNIQUE (id, user_id)`. Policies stay a per-row check, and a row can't be attached to another user's parent.
+- `updated_at` is kept by one shared `BEFORE UPDATE` trigger on mutable tables, never by app code; writes that would change nothing are skipped. `application_events` has no `updated_at`.
+- No stored derived values and no status column.
+
+#### `users`
+- `id`, `auth_subject` (Auth0 `sub`, unique), `email` (copy from Auth0 for display; written only when it changed), `display_name` (from Auth0/Google at first sign-in; not editable in v0), `onboarding_completed_at` (NULL = show onboarding; set when completed or skipped), `target_levels text[]` (`intern`, `new_grad_entry`, `mid`, `senior`, `staff_plus`; checked by the API), `preferred_locations text[]`, `created_at`, `updated_at`.
+- A row is created on first sign-in. Email and Google sign-ins with the same verified email are linked **in Auth0** (account linking), so each person has one `auth_subject`; there is no `user_identities` table.
+- The app role can't delete users or change `id`, `auth_subject` or `display_name`.
+
+#### `resumes`
+- `id`, `user_id`, `label` (defaults to the file name; shown in lists and used as the download name), `object_key` (unique R2 key), `content_type`, `size_bytes`, `is_default`, `deleted_at`, `created_at`, `updated_at`. No `original_filename`.
+- At most one default per user (partial unique index). A deleted resume can't be default: deleting the default clears `is_default` in the same statement, and the user has no default until they pick one.
+- The file is immutable: the app role may update only `label`, `is_default` and `deleted_at` (column-level grants), and there is no replace-file endpoint.
+- Soft delete only: a deleted resume is hidden from the list and picker, applications keep their link, and the R2 object stays. No permanent delete in v0.
+
+#### `applications`
+- `id`, `user_id`, `confirmed_at` (NULL = draft), `title`, `company_name` (as entered or parsed), `location`, `work_arrangement` (enum `onsite` / `hybrid` / `remote`; NULL = not stated), `job_url`, `raw_posting_text` (kept after confirming, for re-parsing; NULL for manual entries), `resume_id` (composite FK to `resumes`; set when marking applied), `created_at`, `updated_at`.
+- `CHECK (confirmed_at IS NULL OR (title IS NOT NULL AND company_name IS NOT NULL))`: drafts may be empty, confirmed applications can't.
+- Index `(user_id, created_at)` for the dashboard order.
+- Deliberately absent: a normalised company name and a company index (no v0 feature groups or filters by company; they arrive with the companies table), `deadline`, `notes`, `deleted_at` (hard delete) and `entry_method` (derivable from `raw_posting_text IS NOT NULL`).
+
+#### `event_types`
+- Global lookup; the app role can only read it. Rows are inserted and changed by migrations.
+- `code` (PK), `label`, `phase` (`not_applied` / `in_progress` / `closed`), `display_order` (unique; order in the type picker only, never timeline order).
+- Rows: `saved` (not_applied); `applied`, `oa`, `screening`, `technical`, `behavioural`, `final`, `other_interview` (in_progress); `offer`, `rejected`, `withdrawn` (closed).
+
+#### `application_events`
+- `id`, `user_id`, `application_id` (composite FK, `ON DELETE CASCADE`), `type` (FK → `event_types.code`), `occurred_on` (the date received), `day_position`, `detail`.
+- `UNIQUE (application_id, occurred_on, day_position) DEFERRABLE INITIALLY DEFERRED`: no ordering ties, checked at commit so a reorder can swap positions. It is also the timeline index.
+- Not stored: `created_at`, `updated_at`, `recorded_at`, `origin` (added later with email-driven updates), `deleted_at`.
+
+#### Rules
+- **Drafts:** pasting creates an application with `confirmed_at` NULL; parsed fields are written into its own columns, and the user edits that row. Confirming sets `confirmed_at` and inserts the first event (Saved or Applied) in one transaction. The manual form creates a confirmed application and its first event in one transaction. A draft is *ready to review* if `title` is filled, otherwise *parse incomplete*. Drafts are left out wherever real applications are counted (applied counts, "no update").
+- **Event order:** a timeline is ordered by `(occurred_on, day_position)`. A new event, or one whose date changes, goes last within its date. A reorder endpoint receives one date's event IDs in their new order, checks they all belong to that application and date, and renumbers them in one transaction; gaps are harmless. *Why:* ordering by time logged breaks back-filled events, and ordering by type assumes a typical process.
+- **Derived at read time:**
+  - current stage = the last event by `(occurred_on, day_position)`;
+  - applied date = the earliest Applied event;
+  - "no update · N days" = the current event's phase is `in_progress` and it is ≥ 30 days old, by the user's local date;
+  - the "Mark applied" shortcut shows while the current phase is `not_applied`.
+- **Dates:** "today" is always the user's local date, sent by the client, never the server's UTC date. `occurred_on` must be today or earlier, checked in the UI and API. The API always sets `occurred_on`; the database default `current_date` is only a fallback.
+- **Length limits** are enforced in the UI and API, not the database: `detail` ≤ 250 characters; for pasted text see [Paste-to-parse](#paste-to-parse).
+- **Deletes:** applications and events are hard-deleted (an application's events go with it); resumes are soft-deleted.
+- Not in the v0 schema: `parse_jobs`, a companies table, anything for account deletion ([Deferred](#deferred-to-later-versions)).
+
+Implemented in: — (not yet)
+
+## Auth and email
+- **Auth0 Free**, with a database connection (email + password, verified email required) and a Google connection. Staging and production have separate Auth0 tenants.
+- The [web app](#web-app) runs the sign-in flow. The API is an OAuth2 resource server: it validates the JWT's issuer, audience and signature (via Auth0's JWKS), then maps `auth_subject` to `users.id` ([`users`](#users)).
+- 2FA would need a paid Auth0 plan or a provider switch (e.g. WorkOS).
+- **Why Auth0:** the best-documented managed provider, and its free tier covers v0. Auth is where a managed provider beats hand-rolling, and standard OIDC keeps a later switch mostly configuration.
+
+**Email:** v0 uses Auth0's **built-in email provider** for its system emails (verification, password reset). Known limitations, accepted for v0:
+- not supported for production use;
+- about 10 emails a minute, with the excess silently dropped;
+- no custom templates;
+- bounces can block sending;
+- weaker deliverability.
+
+Switch to Resend with our own domain (configuration only, no code change) when any of these happens: an email fails to arrive; anyone else uses the app; branded templates are wanted; the app needs its own emails.
+
+Implemented in: — (not yet)
+
+## Paste-to-parse
+- **Provider:** Groq Free, through its OpenAI-compatible endpoint with `response_format: json_schema` and `strict: true`.
+- **Interface:** `PostingParser.parse(rawText) → ParsedPosting { title, company, location?, workArrangement? }`, with two implementations:
+  - `GroqPostingParser`: a hand-built Spring `RestClient` call;
+  - `FixturePostingParser`: canned responses for tests and CI, so no test calls a live LLM.
+- **Fields:** title, company, location and work arrangement only.
+- **Model:** a strict-mode-capable model (e.g. `openai/gpt-oss-20b` or `-120b`), chosen in P2 by trying real postings by hand. The model ID lives in config.
+- **Validation (Java):** title and company must be non-empty; location is normalised. A schema or validation failure counts as a failed attempt.
+- **Privacy:** Groq zero-data-retention is on. Only posting text is ever sent: never resumes, emails or profile data.
+- **Limits:** a per-user daily parse limit (e.g. 20 a day). Pasted text is at most **20,000 characters**, enforced in the UI and API (a config value).
+- **Flow (synchronous in v0):**
+  1. Save the draft (short transaction).
+  2. Call Groq outside any transaction, with at most one quick in-request retry. "Parsing…" is only a spinner on the requesting page.
+  3. Write the parsed fields into the draft (short transaction).
+
+  On failure the draft stays without parsed fields, and the reason is returned in the response, not stored.
+- **Why Groq:** it doesn't train on inputs, its free limits are far above our needs, and strict JSON output cuts parse failures. The OpenAI-compatible API makes a switch a base-URL and model change behind the same interface.
+
+Implemented in: — (not yet)
+
+## File storage
+- **Cloudflare R2** buckets:
+  - `offerlens-files-staging` and `offerlens-files-prod`: private; object keys `users/{userId}/resume/{uuid}.pdf`.
+  - `offerlens-backups`: CI writes to it with write-only credentials; lifecycle rules apply the [backup retention](#hosting-and-backups).
+- **Upload:** multipart through the API, which checks the type (PDF only in v0), the size (≤ 5 MB) and ownership, then writes with the AWS SDK for Java v2 (endpoint override). The key is recorded on the resume's row.
+- **View:** a presigned GET URL valid for about 5 minutes, issued after ownership checks.
+- **Objects are immutable** and keys are never reused. Deleting a resume keeps its object.
+- **Verify in P2:** whether enabling R2 requires a payment method on file.
+- **Why R2:** free egress and S3 compatibility (standard SDK, presigned URLs, lifecycle rules), and a different provider from Neon, so backups survive a Neon problem.
+
+Implemented in: — (not yet)
+
+## Hosting and environments
+- **Google Cloud Run** in `us-west1` hosts both apps:
+
+  | Environment | Cloud Run services | Deployed on |
+  |---|---|---|
+  | staging | `offerlens-web-staging`, `offerlens-api-staging` | every merge to `main` |
+  | production | `offerlens-web-prod`, `offerlens-api-prod` | tag `v*` |
+
+  Each environment has its own Neon project, Auth0 tenant and R2 files bucket.
+- **Scaling and billing:** no `min-instances` anywhere (an always-on instance exceeds the free tier). The web services use request-based billing. The API's billing mode is decided in P2: request-based works because parsing is synchronous; instance-based would only be needed if the parse queue returns.
+- **Cold starts:** Spring CDS and Cloud Run startup CPU boost; a GraalVM native image later.
+- **No custom domain** in v0: the apps use `*.run.app` URLs. The BFF calls the API server-to-server, so there are no cross-site cookie issues.
+- A **$1 budget alert** on the Google Cloud billing account.
+- **Verify in P2:** Artifact Registry's free 0.5 GB against image sizes (with cleanup policies), and how long idle instances stay up.
+- **Why Cloud Run:** one platform and one deploy mechanism (a container image) for both apps, with scale to zero. The JVM API doesn't fit the 512 MB free tiers of simpler hosts.
+
+Implemented in: — (not yet)
+
+## CI/CD and infrastructure
+- **GitHub Actions** workflows:
+
+  | Workflow | Runs on | Does |
+  |---|---|---|
+  | `web.yml` | PRs touching `apps/web` | Lint, type-check, build |
+  | `api.yml` | PRs touching `apps/api` | Format check, compile, unit + integration tests, image build |
+  | `contract.yml` | PRs | The [contract checks](#api-and-contract) |
+  | `deploy-staging.yml` | Merge to `main` | Build images tagged with the git SHA → push → Flyway migrate → deploy API → deploy web → [smoke test](#observability) |
+  | `deploy-prod.yml` | Tag `v*` | The **same image digests**, an approval gate on the `production` environment, then the same steps |
+  | `backup.yml` | Nightly and monthly | The nightly backup and the monthly restore test ([backups](#hosting-and-backups)) |
+  | `infra.yml` | PRs and `main` | Terraform plan on PRs, apply on `main` |
+
+- **Keyless deploys** through Workload Identity Federation: no stored service-account keys.
+- **Secrets:** deploy-time secrets in GitHub Environments (`staging`, `production`); runtime secrets in Secret Manager as one JSON bundle per service per environment, which stays within the 6 free secret versions.
+- **Rollback:** shift Cloud Run traffic to the previous revision. Migrations are forward-only.
+- **Images:** small (JRE-only or distroless for the API, Next.js standalone for web), with cleanup policies.
+- **Terraform**, minimal: Google Cloud (Cloud Run, Artifact Registry, Secret Manager, Workload Identity, IAM, budget alert) and the R2 buckets with their lifecycle rules. State lives in R2. Neon and Auth0 are set up by hand from a runbook.
+- **Why:** building once and promoting means production runs exactly what staging tested, and keyless auth removes the most common CI credential leak.
+
+Implemented in: — (not yet)
+
+## Observability
+- **Platform built-ins only:** Cloud Logging, Cloud Run metrics, Error Reporting with new-error emails, the providers' dashboards (Neon, Auth0, Groq, R2), and GitHub workflow-failure emails.
+- No monitoring SDKs, no Actuator, no request IDs, no JSON logs, and no Cloud Monitoring alert policies (they're billed per condition).
+- **Nothing pings the API or database on a schedule:** it would keep Neon and Cloud Run awake.
+- **Smoke test** after each deploy:
+  - the web sign-in page returns 200;
+  - the API's OpenAPI spec endpoint returns 200;
+  - one authenticated call against staging touches the database, using a staging Auth0 test user.
+- **Known gaps**, closed later in this order: JSON logs → request IDs → Sentry → health endpoints.
+
+Implemented in: — (not yet)
+
+## Testing
+**API, on every PR:**
+- **Unit:** JUnit 5 and AssertJ, for logic such as current-stage derivation, "no update · N days" and parse validation.
+- **Integration:** Testcontainers with Postgres (migrated by Flyway) and MinIO, never Neon or real R2. Covers every repository query, row-level security, the timeline query and migrations from scratch.
+- **API slice and security:** MockMvc with Spring Security test JWTs, covering validation, Problem Details, auth required and the **cross-user suite**: user B using A's IDs gets 404 and A's data is unchanged. A route-listing check makes sure new endpoints can't be missed.
+- **Contract checks** ([API and contract](#api-and-contract)).
+
+**Database-level isolation tests:**
+- user B sees and changes none of A's rows;
+- with no user set, queries return zero rows;
+- every private table has row-level security forced and a policy.
+
+**Web PRs** run lint, type-check and build only.
+
+**Rules:** every repository method has an integration test; every endpoint that takes an ID is in the cross-user suite; every bug fix starts with a failing test; no coverage gate. Prefer real dependencies (containers) over mocks; mock only third parties.
+
+**Success criterion 4** is checked by hand in P4 on staging, and the result is recorded in the README.
+
+**Schema draft validation (2026-12-02):** [`schema.sql`](schema.sql) passed 20/20 checks on PostgreSQL 16, run as `offerlens_app`. What it verified is the integration-test checklist for P2 and P3:
+- sign-in creates a user from the Auth0 subject alone; an unchanged email refresh writes nothing;
+- the dashboard query returns draft states, current stage, applied date and "no update";
+- a same-date reorder swaps positions (deferred unique constraint), and two events can't share a date and position;
+- one query returns every application's ordered timeline, and the timeline query uses the `(application_id, occurred_on, day_position)` index;
+- user B can't see, update or delete user A's rows, insert rows as A, or attach an event to A's application; with no user set, every table returns zero rows without an error;
+- a draft can't be confirmed without title and company; an application can't point at another user's resume; unknown event types are rejected;
+- one default resume per user; resume file columns can't change; resumes can't be hard-deleted; a deleted resume can't stay default, and soft delete clears it;
+- `event_types` is read-only, and `users.id` / `auth_subject` can't change, for the app role;
+- the `updated_at` trigger fires; deleting an application deletes its events.
+
+Implemented in: — (not yet)
+
+## Deferred to later versions
+Not in v0:
+- **Product:** insights dashboard; URL capture and fetching; resume parsing and fit analysis; email-driven status updates (they add `origin` to events); browser extension; data export; account deletion; archiving applications; application deadline; application-level notes; season preference; a companies table; source, referral, level and track fields; event occurrence dates and upcoming events; editing the display name; landing page.
+- **Resumes:** DOCX uploads; a per-user resume limit with file purge. Account deletion and the resume limit must also delete the user's R2 objects.
+- **Platform:** 2FA; mobile and responsive layouts; a custom domain and Resend email ([switch triggers](#auth-and-email)); JSON logs, request IDs, Sentry and health endpoints ([order](#observability)).
+- **Testing:** Playwright E2E, web component tests, Groq adapter tests and a live LLM eval.
+- **Background parse queue** (designed, not built), for moving parsing off the request:
+  - a `parse_jobs` table, one row per draft, private like the other tables;
+  - an `available_at` column serves as both lease and backoff: the time a job can next be claimed;
+  - "retry parse" resets the same row, and the row is deleted when the draft is confirmed;
+  - due jobs are swept on incoming requests; there is no polling worker, which would keep Neon awake;
+  - the API then needs instance-based billing ([Hosting](#hosting-and-environments)).
+
+## Open items
+| ID | Item |
+|---|---|
+| P2 | Decide the API's Cloud Run billing mode; choose the Groq model; verify HikariCP lets Neon scale to zero; check Artifact Registry size and idle instance lifetime; check whether R2 needs a payment method; confirm tool versions against the Spring Boot release; choose the Java formatter for the API's format check. |
+
+## Revisions
+- 2026-12-07: Created from ADR-001…016 and the schema v1 design, which it replaces.
