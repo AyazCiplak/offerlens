@@ -79,7 +79,7 @@ Implemented in: — (not yet)
 Implemented in: — (not yet)
 
 ## API and contract
-- **Stack:** Spring Boot (latest stable 4.x at scaffold time) on a Java LTS, built with Gradle (Kotlin DSL). Java version and base package: [SCRUM-30](#open-items). Tool versions are confirmed against the Spring Boot release in P2.
+- **Stack:** Spring Boot (latest stable 4.x at scaffold time) on Java 25 (LTS), built with Gradle (Kotlin DSL). Base package: `com.offerlens.api`. Tool versions are confirmed against the Spring Boot release in P2.
 - The API owns all business logic and all data access ([Data](#data)).
 - **Code-first OpenAPI:**
   - springdoc generates `apps/api/openapi.json` from controllers and DTOs; it is committed. Nullability and required fields are annotated in Java so the generated types are accurate.
@@ -108,7 +108,7 @@ Implemented in: — (not yet)
 - Flyway, plain SQL, in `apps/api/src/main/resources/db/migration`, named `V<n>__<description>.sql`.
 - The pipeline applies them as the owner role `offerlens_owner` **before** the new API deploys. The app only validates the schema version on startup.
 - Never edit a merged migration: forward-only, and breaking changes go expand → migrate → contract.
-- Tables arrive slice by slice: P2 = helpers, grants and `users`; P3 = `resumes`, `applications`, `event_types` + `application_events` ([R7](#open-items)).
+- Tables arrive slice by slice: P2 = helpers, grants and `users`; P3 = `resumes`, `applications`, `event_types` + `application_events`. Each slice carries its own tables' row-level security and grants.
 - The roles `offerlens_owner` and `offerlens_app` are created once per Neon project from a runbook, not by a migration.
 
 ### Data access
@@ -121,9 +121,9 @@ Private tables hold one user's data: `users`, `resumes`, `applications`, `applic
 - **App level:** every repository method on a private table takes a `UserId` and filters by `user_id`. There are no unscoped methods for private tables.
 - **Database level:** row-level security is **enabled and forced** on every private table, with policies of the form `user_id = app_user_id()` for reads and writes. A new private table gets its policy in the same migration.
 - **Per request:** each request's transaction starts with `SELECT set_config('app.user_id', ?, true)`, through one shared helper. The setting is transaction-local, so it works with Neon's transaction-mode pooler.
-- **Fail closed:** `app_user_id()` uses `NULLIF(current_setting('app.user_id', true), '')`, so an unset or reset value matches no rows instead of erroring ([R8](#open-items)).
-- **Roles:** the API connects as `offerlens_app`: not the owner, no `BYPASSRLS`, least-privilege grants ([R6](#open-items)). A job that works across users would need its own, explicitly named role.
-- **Sign-in exception:** before our `users.id` is known, the API sets `app.auth_subject` from the validated token (read by `app_auth_subject()`), and the `users` policy also matches on `auth_subject` ([R1](#open-items)).
+- **Fail closed:** `app_user_id()` uses `NULLIF(current_setting('app.user_id', true), '')`, so an unset or reset value matches no rows instead of erroring. (After a transaction-local value ends, a pooled connection reads it as `''`, which would fail a `uuid` cast.)
+- **Roles:** the API connects as `offerlens_app`: not the owner, no `BYPASSRLS`, least-privilege grants (exact grants in [`schema.sql`](schema.sql), section 8). A job that works across users would need its own, explicitly named role.
+- **Sign-in exception:** before our `users.id` is known, the API sets `app.auth_subject` from the validated token (read by `app_auth_subject()`), and the `users` policy also matches on `auth_subject`. Only that sign-in helper sets `app.auth_subject`.
 - **Why both layers:** each covers the other's failures. A forgotten `WHERE` is blocked by RLS; a connection that bypasses RLS (the owner, `pg_dump`) or a table missing its policy is still scoped by the app. App-level checks also give clean 404s.
 
 ### Data model
@@ -154,7 +154,7 @@ Exact DDL, policies and grants are in [`schema.sql`](schema.sql). Its appendix h
 
 #### `event_types`
 - Global lookup; the app role can only read it. Rows are inserted and changed by migrations.
-- `code` (PK), `label`, `phase` (`not_applied` / `in_progress` / `closed`), `display_order` (order in the type picker only, never timeline order).
+- `code` (PK), `label`, `phase` (`not_applied` / `in_progress` / `closed`), `display_order` (unique; order in the type picker only, never timeline order).
 - Rows: `saved` (not_applied); `applied`, `oa`, `screening`, `technical`, `behavioural`, `final`, `other_interview` (in_progress); `offer`, `rejected`, `withdrawn` (closed).
 
 #### `application_events`
@@ -167,10 +167,10 @@ Exact DDL, policies and grants are in [`schema.sql`](schema.sql). Its appendix h
 - **Event order:** a timeline is ordered by `(occurred_on, day_position)`. A new event, or one whose date changes, goes last within its date. A reorder endpoint receives one date's event IDs in their new order, checks they all belong to that application and date, and renumbers them in one transaction; gaps are harmless. *Why:* ordering by time logged breaks back-filled events, and ordering by type assumes a typical process.
 - **Derived at read time:**
   - current stage = the last event by `(occurred_on, day_position)`;
-  - applied date = the earliest Applied event ([R4](#open-items));
+  - applied date = the earliest Applied event;
   - "no update · N days" = the current event's phase is `in_progress` and it is ≥ 30 days old, by the user's local date;
-  - the "Mark applied" shortcut shows while the current phase is `not_applied`; an application is active while its phase isn't `closed`.
-- **Dates:** "today" is always the user's local date, sent by the client, never the server's UTC date. `occurred_on` must be today or earlier, checked in the UI and API ([R2](#open-items)).
+  - the "Mark applied" shortcut shows while the current phase is `not_applied`.
+- **Dates:** "today" is always the user's local date, sent by the client, never the server's UTC date. `occurred_on` must be today or earlier, checked in the UI and API. The API always sets `occurred_on`; the database default `current_date` is only a fallback.
 - **Length limits** are enforced in the UI and API, not the database: `detail` ≤ 250 characters; for pasted text see [Paste-to-parse](#paste-to-parse).
 - **Deletes:** applications and events are hard-deleted (an application's events go with it); resumes are soft-deleted.
 - Not in the v0 schema: `parse_jobs`, a companies table, anything for account deletion ([Deferred](#deferred-to-later-versions)).
@@ -325,16 +325,8 @@ Not in v0:
 ## Open items
 | ID | Item |
 |---|---|
-| R1 | `users` RLS sign-in exception via `app.auth_subject` ([Tenant isolation](#tenant-isolation)): drafted, awaiting owner confirmation. |
-| R2 | Time zones: the client sends the user's local date for new events, the "today or earlier" check and "no update"; the database default `current_date` is only a fallback. |
 | R3 | Company normalisation keeps ".com" ("Amazon.com, Inc." → `amazon.com`). Strip it too? |
-| R4 | Applied date uses the earliest Applied event. |
-| R5 | Extra constraints in the draft: `resumes.object_key` unique; `event_types.display_order` unique; the "deleted resume can't be default" check. |
-| R6 | App-role privileges as drafted: no DELETE on `users` / `resumes`; column-level updates; read-only `event_types`. |
-| R7 | Migration split as in [Migrations](#migrations). |
-| R8 | The `app_user_id()` NULLIF helper ([Tenant isolation](#tenant-isolation)). |
-| SCRUM-30 | Java version (proposed 21) and base package (proposed `com.offerlens.api`). |
-| P2 | Decide the API's Cloud Run billing mode; choose the Groq model; verify HikariCP lets Neon scale to zero; check Artifact Registry size and idle instance lifetime; check whether R2 needs a payment method; confirm tool versions against the Spring Boot release. |
+| P2 | Decide the API's Cloud Run billing mode; choose the Groq model; verify HikariCP lets Neon scale to zero; check Artifact Registry size and idle instance lifetime; check whether R2 needs a payment method; confirm tool versions against the Spring Boot release; choose the Java formatter for the API's format check. |
 
 ## Revisions
 - 2026-12-07: Created from ADR-001…016 and the schema v1 design, which it replaces.
