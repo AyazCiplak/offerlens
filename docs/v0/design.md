@@ -1,6 +1,6 @@
 # Offerlens v0 design
 
-**Status:** Living document for v0 · **Last revised:** 2026-12-07
+**Status:** Living document for v0 · **Last revised:** 2026-12-09
 
 How this document works:
 - It records what is decided for v0 and why. Change it by editing in place and adding a dated line under [Revisions](#revisions).
@@ -79,7 +79,9 @@ Implemented in: — (not yet)
 Implemented in: — (not yet)
 
 ## API and contract
-- **Stack:** Spring Boot (latest stable 4.x at scaffold time) on Java 25 (LTS), built with Gradle (Kotlin DSL). Base package: `com.offerlens.api`. Tool versions are confirmed against the Spring Boot release in P2.
+- **Stack:** Spring Boot 4.x on Java 25 (LTS), built with Gradle (Kotlin DSL) through the committed wrapper. Base package: `com.offerlens.api`. Versions are pinned in `apps/api/build.gradle.kts` and `apps/api/gradle/wrapper/gradle-wrapper.properties`; the JDK is pinned by a Gradle toolchain.
+- **Formatting:** google-java-format (standard Google style) through Spotless. `./gradlew check` fails on unformatted code; `./gradlew spotlessApply` fixes it.
+- **Why google-java-format:** no configuration to maintain, and the most widely used Java formatter, so every file looks the same whoever wrote it.
 - The API owns all business logic and all data access ([Data](#data)).
 - **Code-first OpenAPI:**
   - springdoc generates `apps/api/openapi.json` from controllers and DTOs; it is committed. Nullability and required fields are annotated in Java so the generated types are accurate.
@@ -89,7 +91,7 @@ Implemented in: — (not yet)
 - **Errors:** RFC 9457 Problem Details (`application/problem+json`).
 - **Why code-first:** Java is the one hand-written source and everything else is generated, so the web app and API can't drift silently. Spec-first pays off when many consumer teams agree on a contract; this API has one consumer.
 
-Implemented in: — (not yet)
+Implemented in: [`apps/api`](../../apps/api) (stack and format check; the OpenAPI contract is not built yet)
 
 ## Data
 
@@ -280,7 +282,7 @@ Implemented in: — (not yet)
 
 ## Testing
 **API, on every PR:**
-- **Unit:** JUnit 5 and AssertJ, for logic such as current-stage derivation, "no update · N days" and parse validation.
+- **Unit:** JUnit 6 (the version Spring Boot manages) and AssertJ, for logic such as current-stage derivation, "no update · N days" and parse validation.
 - **Integration:** Testcontainers with Postgres (migrated by Flyway) and MinIO, never Neon or real R2. Covers every repository query, row-level security, the timeline query and migrations from scratch.
 - **API slice and security:** MockMvc with Spring Security test JWTs, covering validation, Problem Details, auth required and the **cross-user suite**: user B using A's IDs gets 404 and A's data is unchanged. A route-listing check makes sure new endpoints can't be missed.
 - **Contract checks** ([API and contract](#api-and-contract)).
@@ -325,7 +327,8 @@ Not in v0:
 ## Open items
 | ID | Item |
 |---|---|
-| P2 | Decide the API's Cloud Run billing mode; choose the Groq model; verify HikariCP lets Neon scale to zero; check Artifact Registry size and idle instance lifetime; check whether R2 needs a payment method; confirm tool versions against the Spring Boot release; choose the Java formatter for the API's format check. |
+| P2 | Decide the API's Cloud Run billing mode; choose the Groq model; verify HikariCP lets Neon scale to zero; check Artifact Registry size and idle instance lifetime; check whether R2 needs a payment method; confirm springdoc and other tools Spring Boot doesn't manage against Spring Boot 4.2 as they're added (Spring Boot 4.2.0, Gradle 9.9.3 and Java 25 were confirmed at the API scaffold). |
 
 ## Revisions
 - 2026-12-07: Created from ADR-001…016 and the schema v1 design, which it replaces.
+- 2026-12-09: API scaffolded (SCRUM-30) on Spring Boot 4.2.0, Gradle 9.9.3 and Java 25. Java formatter chosen: google-java-format through Spotless, so `.editorconfig` now uses 2 spaces for Java. Unit tests use JUnit 6, which Spring Boot 4 manages, instead of JUnit 5.

@@ -5,7 +5,7 @@ Instructions for Claude Code in this repository. Keep this file short and curren
 ## What this is
 Offerlens is a personal job-application tracker for software engineers. Applications and their progress are stored as an **event log**, so the full history can be analysed later. It's a learning and end-to-end delivery project: visible, hand-built layers are preferred over services that hide them.
 
-**Status:** planning done; the walking skeleton (P2) is next. `apps/*`, `packages/*` and `infra/` are placeholders until scaffolded.
+**Status:** walking skeleton (P2) in progress. `apps/api` is scaffolded; `apps/web`, `packages/*` and `infra/` are placeholders until scaffolded.
 
 ## Read before changing anything
 | Topic | Source of truth |
@@ -34,7 +34,7 @@ docs/v0/              v0 design doc and schema draft (one folder per product ver
 To be filled in during P2 as each part is scaffolded. Keep this section accurate.
 ```
 # web:  pnpm install · pnpm lint · pnpm typecheck · pnpm test · pnpm build
-# api:  ./gradlew check (unit + integration tests, needs Docker) · ./gradlew bootRun
+# api (from apps/api, needs JDK 25): ./gradlew spotlessApply (format; run before check) · ./gradlew check (format check + tests) · ./gradlew bootRun
 # contract: regenerate openapi.json + api-client; CI fails on any diff
 ```
 
@@ -73,7 +73,7 @@ Don't add paid services, `min-instances`, or anything that pings the API or data
 - Either way, explain the plan before large changes.
 
 ## Git workflow
-- **Branches:** `<type>/SCRUM-<n>-<short-description>` when the work has a Jira story (e.g. `feat/SCRUM-31-api-scaffold`), otherwise `<type>/<short-description>` (e.g. `docs/v0-design`).
+- **Branches:** `<type>/SCRUM-<n>-<short-description>` when the work has a Jira story (e.g. `feat/SCRUM-30-api-scaffold`), otherwise `<type>/<short-description>` (e.g. `docs/v0-design`).
 - **Commits:** Conventional Commits with a scope: `feat(api): …`, `fix(web): …`, `docs: …`, `ci: …`, `chore: …`, `test(api): …`, `refactor(…)`, `build(…)`. Breaking changes use `!`. Documentation changes use `docs:`, not `fix:`.
 - **Small, focused PRs:** one coherent change per PR. Story work carries its SCRUM key in the title; misc changes (doc amendments, fixes, cleanups) don't need a Jira story. Don't bundle unrelated changes. `main` deploys to staging; tags `v*` deploy to production. Deploys happen only through the pipeline.
 - **Merging:** a merge commit or a rebase (the owner chooses). Each commit stays in history, so keep commits meaningful.
