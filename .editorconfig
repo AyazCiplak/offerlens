@@ -8,7 +8,8 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
-[*.{java,kt,kts,gradle}]
+# Java follows google-java-format (2 spaces, enforced by Spotless in apps/api).
+[*.{kt,kts,gradle}]
 indent_size = 4
 
 [*.md]

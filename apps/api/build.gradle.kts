@@ -2,6 +2,7 @@ plugins {
     java
     id("org.springframework.boot") version "4.2.0"
     id("io.spring.dependency-management") version "1.1.7"
+    id("com.diffplug.spotless") version "8.12.0"
 }
 
 group = "com.offerlens"
@@ -27,4 +28,12 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+}
+
+// Format check: `spotlessCheck` runs as part of `check`; `spotlessApply` fixes formatting.
+spotless {
+    java {
+        // Pinned so a Spotless upgrade never changes the formatting on its own.
+        googleJavaFormat("2.0.0")
+    }
 }
