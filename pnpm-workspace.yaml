@@ -3,3 +3,9 @@
 packages:
   - apps/web
   - packages/*
+
+# Dependency install scripts are blocked unless listed here (pnpm fails on unlisted ones).
+# Both ship prebuilt binaries, so their scripts are not needed (create-next-app's defaults).
+allowBuilds:
+  sharp: false
+  unrs-resolver: false
