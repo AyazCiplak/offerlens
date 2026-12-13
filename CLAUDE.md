@@ -81,6 +81,10 @@ Don't add paid services, `min-instances`, or anything that pings the API or data
 ## Scope
 Build only what's in v0. Not in v0 (full list: [Deferred to later versions](docs/v0/design.md#deferred-to-later-versions)): insights dashboard; URL capture and fetching; resume parsing and fit analysis; email-driven status updates; browser extension; data export; the background parse queue (`parse_jobs`); account deletion; application archive, deadline and notes; season preference; a companies table; source, referral, level and track fields; event occurrence dates and upcoming events; editing the display name; landing page; DOCX resumes and a per-user resume limit; 2FA; mobile and responsive layouts; a custom domain and Resend email; JSON logs, request IDs, Sentry and health endpoints; Playwright E2E, web component tests, Groq adapter tests and a live LLM eval. If a request touches these, flag it rather than building it.
 
+## Jira tickets
+- Tickets (`SCRUM-<n>`) are the owner's working notes, not a source of truth: the design doc and the code win, and a ticket can go stale.
+- Don't let a ticket's wording block better work. When a finding contradicts the current ticket or a later one (a version, a tool choice, a step that's no longer needed or now missing), say so and propose the exact edit to each affected ticket. Update the tickets in Jira once the owner agrees.
+
 ## Working style
 - Keep diffs focused on the task.
 - When unsure about a product or design decision, ask rather than guess.
