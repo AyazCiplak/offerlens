@@ -1,0 +1,5 @@
+# pnpm workspace: the JavaScript packages in this repo.
+# apps/api is Java (Gradle) and is deliberately not listed.
+packages:
+  - apps/web
+  - packages/*
