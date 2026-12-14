@@ -5,7 +5,7 @@ Instructions for Claude Code in this repository. Keep this file short and curren
 ## What this is
 Offerlens is a personal job-application tracker for software engineers. Applications and their progress are stored as an **event log**, so the full history can be analysed later. It's a learning and end-to-end delivery project: visible, hand-built layers are preferred over services that hide them.
 
-**Status:** walking skeleton (P2) in progress. `apps/api` is scaffolded; `apps/web`, `packages/*` and `infra/` are placeholders until scaffolded.
+**Status:** walking skeleton (P2) in progress. `apps/api` and `apps/web` are scaffolded; `packages/*` and `infra/` are placeholders until scaffolded.
 
 ## Read before changing anything
 | Topic | Source of truth |
@@ -33,10 +33,11 @@ docs/v0/              v0 design doc and schema draft (one folder per product ver
 ## Commands
 To be filled in during P2 as each part is scaffolded. Keep this section accurate.
 ```
-# web:  pnpm install · pnpm lint · pnpm typecheck · pnpm test · pnpm build
+# web (from the repo root, needs Node 26 + pnpm): pnpm install · pnpm dev · pnpm lint (Biome, fails on warnings) · pnpm typecheck · pnpm build
 # api (from apps/api, needs JDK 25): ./gradlew spotlessApply (format; run before check) · ./gradlew check (format check + tests) · ./gradlew bootRun
 # contract: regenerate openapi.json + api-client; CI fails on any diff
 ```
+Next.js changes often between versions: check the version-matched docs in `apps/web/node_modules/next/dist/docs/` before relying on memory.
 
 ## Architecture rules
 - **apps/web has no business logic and never touches the database.** It renders pages, holds the session (httpOnly cookie, Auth0 via OIDC), and calls the API only through `packages/api-client`.
