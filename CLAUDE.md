@@ -5,7 +5,7 @@ Instructions for Claude Code in this repository. Keep this file short and curren
 ## What this is
 Offerlens is a personal job-application tracker for software engineers. Applications and their progress are stored as an **event log**, so the full history can be analysed later. It's a learning and end-to-end delivery project: visible, hand-built layers are preferred over services that hide them.
 
-**Status:** walking skeleton (P2) in progress. `apps/api` is scaffolded; `apps/web`, `packages/*` and `infra/` are placeholders until scaffolded.
+**Status:** walking skeleton (P2) in progress. `apps/api` and `apps/web` are scaffolded; `packages/*` and `infra/` are placeholders until scaffolded.
 
 ## Read before changing anything
 | Topic | Source of truth |
@@ -33,10 +33,11 @@ docs/v0/              v0 design doc and schema draft (one folder per product ver
 ## Commands
 To be filled in during P2 as each part is scaffolded. Keep this section accurate.
 ```
-# web:  pnpm install · pnpm lint · pnpm typecheck · pnpm test · pnpm build
+# web (from the repo root, needs Node 26 + pnpm): pnpm install · pnpm dev · pnpm lint (Biome, fails on warnings) · pnpm typecheck · pnpm build
 # api (from apps/api, needs JDK 25): ./gradlew spotlessApply (format; run before check) · ./gradlew check (format check + tests) · ./gradlew bootRun
 # contract: regenerate openapi.json + api-client; CI fails on any diff
 ```
+Next.js changes often between versions: check the version-matched docs in `apps/web/node_modules/next/dist/docs/` before relying on memory.
 
 ## Architecture rules
 - **apps/web has no business logic and never touches the database.** It renders pages, holds the session (httpOnly cookie, Auth0 via OIDC), and calls the API only through `packages/api-client`.
@@ -80,6 +81,10 @@ Don't add paid services, `min-instances`, or anything that pings the API or data
 
 ## Scope
 Build only what's in v0. Not in v0 (full list: [Deferred to later versions](docs/v0/design.md#deferred-to-later-versions)): insights dashboard; URL capture and fetching; resume parsing and fit analysis; email-driven status updates; browser extension; data export; the background parse queue (`parse_jobs`); account deletion; application archive, deadline and notes; season preference; a companies table; source, referral, level and track fields; event occurrence dates and upcoming events; editing the display name; landing page; DOCX resumes and a per-user resume limit; 2FA; mobile and responsive layouts; a custom domain and Resend email; JSON logs, request IDs, Sentry and health endpoints; Playwright E2E, web component tests, Groq adapter tests and a live LLM eval. If a request touches these, flag it rather than building it.
+
+## Jira tickets
+- Tickets (`SCRUM-<n>`) are the owner's working notes, not a source of truth: the design doc and the code win, and a ticket can go stale.
+- Don't let a ticket's wording block better work. When a finding contradicts the current ticket or a later one (a version, a tool choice, a step that's no longer needed or now missing), say so and propose the exact edit to each affected ticket. Update the tickets in Jira once the owner agrees.
 
 ## Working style
 - Keep diffs focused on the task.

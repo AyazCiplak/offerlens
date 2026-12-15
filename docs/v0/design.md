@@ -1,6 +1,6 @@
 # Offerlens v0 design
 
-**Status:** Living document for v0 · **Last revised:** 2026-12-09
+**Status:** Living document for v0 · **Last revised:** 2026-12-14
 
 How this document works:
 - It records what is decided for v0 and why. Change it by editing in place and adding a dated line under [Revisions](#revisions).
@@ -67,16 +67,18 @@ The diagram is in the [README](../../README.md#architecture).
 - **Public GitHub repository:** secret scanning and push protection on; Dependabot alerts and security updates on. A `.github/dependabot.yml` for routine version updates is planned in P2.
 - **Why public:** on GitHub Free, unlimited Actions minutes and the production approval gate are available only to public repositories.
 
-Implemented in: — (not yet)
+Implemented in: root `package.json` (pinned pnpm and Node, root scripts) and `pnpm-workspace.yaml` (pnpm workspace); `apps/api` (Gradle). CI path filters and `dependabot.yml` are not built yet.
 
 ## Web app
 - Next.js (App Router) + TypeScript + Tailwind + shadcn/ui, as a **thin UI + backend-for-frontend (BFF)**: it renders pages, holds the session and forwards calls. **No business logic and no database access**; server actions and route handlers never do domain work.
 - Runs the Auth0 OIDC sign-in (authorization code + PKCE) and keeps the session in an **httpOnly cookie**. Access tokens never reach browser JavaScript.
 - Calls the API server-to-server, only through `packages/api-client`.
 - Built as a Next.js standalone container.
+- **Lint:** Biome (recommended rules plus its Next.js and React rules), failing on warnings. No web formatter for now.
 - **Why:** a cookie-held session keeps tokens out of the browser, server components fetch from the API close to it, and all logic stays in one place (the API).
+- **Why Biome:** one fast tool with Next.js and React rules; the trade-off is losing `eslint-config-next`'s official rule set.
 
-Implemented in: — (not yet)
+Implemented in: [`apps/web`](../../apps/web) (scaffold, standalone output, shadcn/ui; sign-in and API calls are not built yet)
 
 ## API and contract
 - **Stack:** Spring Boot 4.x on Java 25 (LTS), built with Gradle (Kotlin DSL) through the committed wrapper. Base package: `com.offerlens.api`. Versions are pinned in `apps/api/build.gradle.kts` and `apps/api/gradle/wrapper/gradle-wrapper.properties`; the JDK is pinned by a Gradle toolchain.
@@ -332,3 +334,4 @@ Not in v0:
 ## Revisions
 - 2026-12-07: Created from ADR-001…016 and the schema v1 design, which it replaces.
 - 2026-12-09: API scaffolded (SCRUM-30) on Spring Boot 4.2.0, Gradle 9.9.3 and Java 25. Java formatter chosen: google-java-format through Spotless, so `.editorconfig` now uses 2 spaces for Java. Unit tests use JUnit 6, which Spring Boot 4 manages, instead of JUnit 5.
+- 2026-12-14: Web app scaffolded (SCRUM-31) in a pnpm 12 workspace on Node 26, with Next.js 16.5 and shadcn/ui on Radix. Lint is Biome, not ESLint; no web formatter for now. TypeScript stays on 6.0, not 7: 7.0 has no compiler API, which Next.js's error reporting and tools such as `openapi-typescript` use.
