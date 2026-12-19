@@ -36,6 +36,7 @@ To be filled in during P2 as each part is scaffolded. Keep this section accurate
 # web (from the repo root, needs Node 26 + pnpm): pnpm install · pnpm dev · pnpm lint (Biome, fails on warnings) · pnpm typecheck · pnpm build
 # api (from apps/api, needs JDK 25): ./gradlew spotlessApply (format; run before check) · ./gradlew check (format check + tests) · ./gradlew bootRun
 # contract: regenerate openapi.json + api-client; CI fails on any diff
+# CI: every PR runs web.yml and api.yml (.github/workflows/README.md); web-ok and api-ok must pass
 ```
 Next.js changes often between versions: check the version-matched docs in `apps/web/node_modules/next/dist/docs/` before relying on memory.
 

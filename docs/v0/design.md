@@ -62,12 +62,12 @@ The diagram is in the [README](../../README.md#architecture).
 
 ## Repository and tooling
 - **One monorepo:** `apps/web` (Next.js), `apps/api` (Spring Boot), `packages/api-client` (generated TypeScript client), `infra/` (Terraform), `docs/` (one design doc per version).
-- **Native tooling:** pnpm workspaces + Gradle (Kotlin DSL); no Nx or Turborepo. CI jobs are path-filtered per app.
+- **Native tooling:** pnpm workspaces + Gradle (Kotlin DSL); no Nx or Turborepo. Each app's CI workflow runs on every PR and skips its work when none of the app's files changed.
 - **Why:** a contract change (API → spec → client → UI) lands and is tested in one PR, with no client package to publish. A build orchestrator only pays off with many packages.
-- **Public GitHub repository:** secret scanning and push protection on; Dependabot alerts and security updates on. A `.github/dependabot.yml` for routine version updates is planned in P2.
+- **Public GitHub repository:** secret scanning and push protection on; Dependabot alerts and security updates on, plus weekly version updates for npm, Gradle and GitHub Actions.
 - **Why public:** on GitHub Free, unlimited Actions minutes and the production approval gate are available only to public repositories.
 
-Implemented in: root `package.json` (pinned pnpm and Node, root scripts) and `pnpm-workspace.yaml` (pnpm workspace); `apps/api` (Gradle). CI path filters and `dependabot.yml` are not built yet.
+Implemented in: root `package.json` (pinned pnpm and Node, root scripts) and `pnpm-workspace.yaml` (pnpm workspace); `apps/api` (Gradle); `.github/dependabot.yml`; change detection in `.github/workflows/web.yml` and `api.yml`.
 
 ## Web app
 - Next.js (App Router) + TypeScript + Tailwind + shadcn/ui, as a **thin UI + backend-for-frontend (BFF)**: it renders pages, holds the session and forwards calls. **No business logic and no database access**; server actions and route handlers never do domain work.
@@ -253,8 +253,8 @@ Implemented in: — (not yet)
 
   | Workflow | Runs on | Does |
   |---|---|---|
-  | `web.yml` | PRs touching `apps/web` | Lint, type-check, build |
-  | `api.yml` | PRs touching `apps/api` | Format check, compile, unit + integration tests, image build |
+  | `web.yml` | Every PR; skips the work when no web file changed | Lint, type-check, build |
+  | `api.yml` | Every PR; skips the work when no API file changed | Format check, compile, unit + integration tests |
   | `contract.yml` | PRs | The [contract checks](#api-and-contract) |
   | `deploy-staging.yml` | Merge to `main` | Build images tagged with the git SHA → push → Flyway migrate → deploy API → deploy web → [smoke test](#observability) |
   | `deploy-prod.yml` | Tag `v*` | The **same image digests**, an approval gate on the `production` environment, then the same steps |
@@ -266,9 +266,10 @@ Implemented in: — (not yet)
 - **Rollback:** shift Cloud Run traffic to the previous revision. Migrations are forward-only.
 - **Images:** small (JRE-only or distroless for the API, Next.js standalone for web), with cleanup policies.
 - **Terraform**, minimal: Google Cloud (Cloud Run, Artifact Registry, Secret Manager, Workload Identity, IAM, budget alert) and the R2 buckets with their lifecycle rules. State lives in R2. Neon and Auth0 are set up by hand from a runbook.
+- **Required checks:** each PR workflow ends with an always-running summary job (`web-ok`, `api-ok`) that passes when its jobs succeeded or were skipped. Branch protection on `main` requires those two, so a PR that touches only one app, or only docs, can still merge.
 - **Why:** building once and promoting means production runs exactly what staging tested, and keyless auth removes the most common CI credential leak.
 
-Implemented in: — (not yet)
+Implemented in: `.github/workflows/web.yml` and `api.yml` (PR checks; how they work: `.github/workflows/README.md`). The other workflows are not built yet.
 
 ## Observability
 - **Platform built-ins only:** Cloud Logging, Cloud Run metrics, Error Reporting with new-error emails, the providers' dashboards (Neon, Auth0, Groq, R2), and GitHub workflow-failure emails.
@@ -335,3 +336,4 @@ Not in v0:
 - 2026-12-07: Created from ADR-001…016 and the schema v1 design, which it replaces.
 - 2026-12-09: API scaffolded (SCRUM-30) on Spring Boot 4.2.0, Gradle 9.9.3 and Java 25. Java formatter chosen: google-java-format through Spotless, so `.editorconfig` now uses 2 spaces for Java. Unit tests use JUnit 6, which Spring Boot 4 manages, instead of JUnit 5.
 - 2026-12-14: Web app scaffolded (SCRUM-31) in a pnpm 12 workspace on Node 26, with Next.js 16.5 and shadcn/ui on Radix. Lint is Biome, not ESLint; no web formatter for now. TypeScript stays on 6.0, not 7: 7.0 has no compiler API, which Next.js's error reporting and tools such as `openapi-typescript` use.
+- 2026-12-19: PR checks built (SCRUM-32). `web.yml` and `api.yml` run on every PR instead of being path-filtered, skip their work when the app didn't change, and report through the required `web-ok` and `api-ok` checks. The API image build moved from `api.yml` to the staging deploy, where the images are built anyway. Dependabot version updates added.

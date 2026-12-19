@@ -1,0 +1,88 @@
+# PR checks for apps/web: lint, type-check, build.
+# Runs on every PR. The `build` job is skipped when no web-relevant file changed,
+# and `web-ok` (the required check) reports the overall result. See README.md here.
+name: Web
+
+on:
+  pull_request:
+
+# Least privilege: the token can only read the repository.
+permissions:
+  contents: read
+
+# One run per PR: a new push cancels the run still going for the previous one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Did web files change?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.diff.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history, so the PR's base commit is available to diff against
+          persist-credentials: false
+      - id: diff
+        name: Did the PR change any web-relevant file?
+        env:
+          # Passed through env, never pasted into the script, so no value can inject shell code.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Three dots: the files changed on the PR branch since it left the base branch.
+          git diff --name-only "$BASE_SHA...$HEAD_SHA" > changed.txt
+          echo "Changed files:"; cat changed.txt
+          # apps/web, workspace packages, the root workspace files, and this workflow.
+          if grep -qE '^(apps/web/|packages/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.github/workflows/web\.yml$)' changed.txt; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Lint, typecheck, build
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the pnpm version pinned in the root package.json's "packageManager".
+      # Runs before setup-node, which needs pnpm on PATH to cache its store.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      # Fails if pnpm-lock.yaml doesn't match the package.json files.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      # Needs network access: next/font fetches Geist from Google Fonts at build time.
+      - run: pnpm build
+
+  web-ok:
+    name: web-ok
+    needs: [changes, build]
+    if: always() # run even when a needed job failed or was skipped
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Pass only if every needed job succeeded or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Needed job results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "::error::A needed job ended with '$result'."; exit 1 ;;
+            esac
+          done
