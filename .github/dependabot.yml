@@ -1,0 +1,28 @@
+# Routine version updates: Dependabot opens a PR per update, which the PR checks then test.
+# Security updates are switched on separately in the repository settings.
+#
+# Not visible to Dependabot, so bump it by hand: the google-java-format version in
+# apps/api/build.gradle.kts (spotless { java { googleJavaFormat("…") } }).
+version: 2
+updates:
+  # One pnpm workspace with one lockfile (pnpm-lock.yaml) at the root, covering apps/web and packages/*.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Pinned to ~6.0.3: TypeScript 7 has no compiler API yet, which Next.js and
+      # openapi-typescript use (docs/v0/design.md, Revisions 2026-12-14).
+      - dependency-name: typescript
+        versions: [">=7"]
+
+  - package-ecosystem: gradle
+    directory: /apps/api
+    schedule:
+      interval: weekly
+
+  # Updates the SHA-pinned actions in .github/workflows, along with their version comments.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

@@ -1,0 +1,95 @@
+# PR checks for apps/api: format check, compile, tests (`./gradlew check`).
+# Runs on every PR. The `check` job is skipped when no API-relevant file changed,
+# and `api-ok` (the required check) reports the overall result. See README.md here.
+# The container image is built in the staging deploy (SCRUM-37), not here.
+name: api
+
+on:
+  pull_request:
+
+# Least privilege: the token can only read the repository.
+permissions:
+  contents: read
+
+# One run per PR: a new push cancels the run still going for the previous one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect API changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.diff.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history, so the PR's base commit is available to diff against
+          persist-credentials: false
+      - id: diff
+        name: Did the PR change any API-relevant file?
+        env:
+          # Passed through env, never pasted into the script, so no value can inject shell code.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Three dots: the files changed on the PR branch since it left the base branch.
+          git diff --name-only "$BASE_SHA...$HEAD_SHA" > changed.txt
+          echo "Changed files:"; cat changed.txt
+          # apps/api and this workflow.
+          if grep -qE '^(apps/api/|\.github/workflows/api\.yml$)' changed.txt; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  check:
+    name: Format check, compile, tests
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # JDK 25 for Gradle itself, not only the toolchain: the formatter (Spotless with
+      # google-java-format) runs inside Gradle's JVM, and no JDK is downloaded automatically.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      # Checks that the committed gradle-wrapper.jar is an official Gradle release.
+      # setup-gradle also does this by default; the explicit step makes it a visible check.
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      # Caches Gradle's downloads and build state between runs.
+      # 'basic' is the open-source GitHub Actions cache; the default ('enhanced') is a
+      # commercial library under separate terms.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+      - run: ./gradlew check
+
+  api-ok:
+    name: api-ok
+    needs: [changes, check]
+    if: always() # run even when a needed job failed or was skipped
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Pass only if every needed job succeeded or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Needed job results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "::error::A needed job ended with '$result'."; exit 1 ;;
+            esac
+          done
