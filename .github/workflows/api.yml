@@ -2,7 +2,7 @@
 # Runs on every PR. The `check` job is skipped when no API-relevant file changed,
 # and `api-ok` (the required check) reports the overall result. See README.md here.
 # The container image is built in the staging deploy (SCRUM-37), not here.
-name: api
+name: API
 
 on:
   pull_request:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   changes:
-    name: Detect API changes
+    name: Did API files change?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -46,7 +46,7 @@ jobs:
           fi
 
   check:
-    name: Format check, compile, tests
+    name: Format, compile, test
     needs: changes
     if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest

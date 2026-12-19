@@ -1,7 +1,7 @@
 # PR checks for apps/web: lint, type-check, build.
 # Runs on every PR. The `build` job is skipped when no web-relevant file changed,
 # and `web-ok` (the required check) reports the overall result. See README.md here.
-name: web
+name: Web
 
 on:
   pull_request:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   changes:
-    name: Detect web changes
+    name: Did web files change?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -45,7 +45,7 @@ jobs:
           fi
 
   build:
-    name: Lint, type-check, build
+    name: Lint, typecheck, build
     needs: changes
     if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
