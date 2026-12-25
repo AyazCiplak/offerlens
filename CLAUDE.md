@@ -12,6 +12,7 @@ Offerlens is a personal job-application tracker for software engineers. Applicat
 |---|---|
 | v0 scope, design decisions and why | [`docs/v0/design.md`](docs/v0/design.md) |
 | Database schema and key queries | [`docs/v0/schema.sql`](docs/v0/schema.sql) until every v0 table exists as a Flyway migration; then the migrations |
+| Accounts and settings made by hand (Google Cloud, Neon, Auth0, Backblaze) | [`docs/runbook.md`](docs/runbook.md) |
 
 **One source of truth per fact.** Each fact lives in one place (the table above says where); other docs link to it instead of restating it. Short summaries (in this file, the README) must name their source, and the source wins. When two places disagree, fix the copy or replace it with a link.
 
@@ -26,7 +27,8 @@ If a task would contradict the design doc, **stop and say so** instead of workin
 apps/web/             Next.js (App Router) + TypeScript + Tailwind + shadcn/ui — UI + BFF only
 apps/api/             Spring Boot (Java, Gradle Kotlin DSL) — all business logic and data access
 packages/api-client/  Generated TS types + client from the API's OpenAPI spec (never hand-edit)
-infra/                Terraform: Google Cloud + Cloudflare R2
+infra/                Terraform: Google Cloud + Backblaze B2
+docs/runbook.md       Accounts set up by hand: what exists and how to recreate it
 docs/v0/              v0 design doc and schema draft (one folder per product version)
 ```
 
@@ -71,7 +73,7 @@ Don't add paid services, `min-instances`, or anything that pings the API or data
 ## Sessions and commits
 - **Local sessions** (on the owner's machine): edit freely and show diffs. **Commit and push only when the owner asks**; changes persist on the machine, so there's no need to commit every step. Group related edits into meaningful Conventional Commits.
 - **Cloud sessions** (on a temporary machine): commit and push to the session's branch as work progresses; never push to `main` directly. The owner reviews everything in the pull request.
-- **Cloud sessions are for code-only tasks and never handle credentials.** Anything touching Google Cloud, Terraform, Auth0, Neon or secrets runs in a local session.
+- **Cloud sessions are for code-only tasks and never handle credentials.** Anything touching Google Cloud, Terraform, Auth0, Neon, Backblaze or secrets runs in a local session.
 - Either way, explain the plan before large changes.
 
 ## Git workflow
