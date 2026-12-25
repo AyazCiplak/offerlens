@@ -1,6 +1,6 @@
 # Offerlens v0 design
 
-**Status:** Living document for v0 · **Last revised:** 2026-12-14
+**Status:** Living document for v0 · **Last revised:** 2026-12-25
 
 How this document works:
 - It records what is decided for v0 and why. Change it by editing in place and adding a dated line under [Revisions](#revisions).
@@ -55,13 +55,13 @@ The diagram is in the [README](../../README.md#architecture).
 
 - **Browser → web app** ([Next.js BFF](#web-app) on Cloud Run). The browser holds only a session cookie.
 - **Web app → Auth0** for sign-in, and **→ API** server-to-server with the user's access token, through the generated client.
-- **API** ([Spring Boot](#api-and-contract) on Cloud Run) owns all business logic and data. It validates tokens against [Auth0](#auth-and-email), reads and writes [Postgres on Neon](#data) under row-level security, stores resumes in [Cloudflare R2](#file-storage), and sends posting text to [Groq](#paste-to-parse).
-- **GitHub Actions** builds each image once and promotes it from staging to production, runs the Flyway migrations, and writes the nightly database backup to R2 ([CI/CD](#cicd-and-infrastructure)).
+- **API** ([Spring Boot](#api-and-contract) on Cloud Run) owns all business logic and data. It validates tokens against [Auth0](#auth-and-email), reads and writes [Postgres on Neon](#data) under row-level security, stores resumes in [Backblaze B2](#file-storage), and sends posting text to [Groq](#paste-to-parse).
+- **GitHub Actions** builds each image once and promotes it from staging to production, runs the Flyway migrations, and writes the nightly database backup to B2 ([CI/CD](#cicd-and-infrastructure)).
 
 **Why this split:** Spring Boot is the owner's strongest stack, so the hardest layer (event log, tenant isolation) carries little delivery risk, and the learning time goes to Next.js, Postgres operations, cloud hosting, CI/CD and infrastructure as code. A backend-as-a-service was rejected because it hides the layers this project exists to build.
 
 ## Repository and tooling
-- **One monorepo:** `apps/web` (Next.js), `apps/api` (Spring Boot), `packages/api-client` (generated TypeScript client), `infra/` (Terraform), `docs/` (one design doc per version).
+- **One monorepo:** `apps/web` (Next.js), `apps/api` (Spring Boot), `packages/api-client` (generated TypeScript client), `infra/` (Terraform), `docs/` (one design doc per version, and the [runbook](../runbook.md) for accounts set up by hand).
 - **Native tooling:** pnpm workspaces + Gradle (Kotlin DSL); no Nx or Turborepo. Each app's CI workflow runs on every PR and skips its work when none of the app's files changed.
 - **Why:** a contract change (API → spec → client → UI) lands and is tested in one PR, with no client package to publish. A build orchestrator only pays off with many packages.
 - **Public GitHub repository:** secret scanning and push protection on; Dependabot alerts and security updates on, plus weekly version updates for npm, Gradle and GitHub Actions.
@@ -98,11 +98,11 @@ Implemented in: [`apps/api`](../../apps/api) (stack and format check; the OpenAP
 ## Data
 
 ### Hosting and backups
-- **Neon Free Postgres**, one project per environment (`offerlens-staging`, `offerlens-prod`) in AWS `us-west-2`. CI never uses Neon.
+- **Neon Free Postgres**, one project per environment (`offerlens-staging`, `offerlens-prod`) in AWS `us-west-2`, running **Postgres 18**. CI never uses Neon.
 - **Scale to zero:** the HikariCP pool must let Neon suspend when idle: `minimumIdle=0`, a short idle timeout, and Neon's pooled connection string. Verify in P2.
 - **Backups, three layers:**
   1. Neon's built-in point-in-time restore covers the last 6 hours.
-  2. A nightly `pg_dump` of prod (read-only role) goes to R2 `offerlens-backups`; about 30 daily and 12 monthly copies are kept.
+  2. A nightly `pg_dump` of prod (read-only role) goes to B2 `offerlens-backups`; about 30 daily and 12 monthly copies are kept.
   3. A monthly automated restore test loads the latest dump into a throwaway Postgres and runs sanity queries.
 
   A mistake noticed after 6 hours is restored from the latest dump, losing up to a day of changes.
@@ -113,7 +113,7 @@ Implemented in: [`apps/api`](../../apps/api) (stack and format check; the OpenAP
 - The pipeline applies them as the owner role `offerlens_owner` **before** the new API deploys. The app only validates the schema version on startup.
 - Never edit a merged migration: forward-only, and breaking changes go expand → migrate → contract.
 - Tables arrive slice by slice: P2 = helpers, grants and `users`; P3 = `resumes`, `applications`, `event_types` + `application_events`. Each slice carries its own tables' row-level security and grants.
-- The roles `offerlens_owner` and `offerlens_app` are created once per Neon project from a runbook, not by a migration.
+- The roles `offerlens_owner` and `offerlens_app` are created once per Neon project from the [runbook](../runbook.md#neon), not by a migration.
 
 ### Data access
 - Spring `JdbcClient`, one repository class per aggregate. SQL lives only in repositories (Java text blocks) and maps to Java records. No JPA/Hibernate.
@@ -126,7 +126,7 @@ Private tables hold one user's data: `users`, `resumes`, `applications`, `applic
 - **Database level:** row-level security is **enabled and forced** on every private table, with policies of the form `user_id = app_user_id()` for reads and writes. A new private table gets its policy in the same migration.
 - **Per request:** each request's transaction starts with `SELECT set_config('app.user_id', ?, true)`, through one shared helper. The setting is transaction-local, so it works with Neon's transaction-mode pooler.
 - **Fail closed:** `app_user_id()` uses `NULLIF(current_setting('app.user_id', true), '')`, so an unset or reset value matches no rows instead of erroring. (After a transaction-local value ends, a pooled connection reads it as `''`, which would fail a `uuid` cast.)
-- **Roles:** the API connects as `offerlens_app`: not the owner, no `BYPASSRLS`, least-privilege grants (exact grants in [`schema.sql`](schema.sql), section 8). A job that works across users would need its own, explicitly named role.
+- **Roles:** the API connects as `offerlens_app`: not the owner, no `BYPASSRLS`, least-privilege grants (exact grants in [`schema.sql`](schema.sql), section 8). It **must be created with SQL**: roles created in Neon's console, API or CLI join `neon_superuser`, which includes `BYPASSRLS` ([runbook](../runbook.md#neon)). `offerlens_owner` was created in the console, so it does bypass row-level security. A job that works across users would need its own, explicitly named role.
 - **Sign-in exception:** before our `users.id` is known, the API sets `app.auth_subject` from the validated token (read by `app_auth_subject()`), and the `users` policy also matches on `auth_subject`. Only that sign-in helper sets `app.auth_subject`.
 - **Why both layers:** each covers the other's failures. A forgotten `WHERE` is blocked by RLS; a connection that bypasses RLS (the owner, `pg_dump`) or a table missing its policy is still scoped by the app. App-level checks also give clean 404s.
 
@@ -141,14 +141,14 @@ Exact DDL, policies and grants are in [`schema.sql`](schema.sql). Its appendix h
 
 #### `users`
 - `id`, `auth_subject` (Auth0 `sub`, unique), `email` (copy from Auth0 for display; written only when it changed), `display_name` (from Auth0/Google at first sign-in; not editable in v0), `onboarding_completed_at` (NULL = show onboarding; set when completed or skipped), `target_levels text[]` (`intern`, `new_grad_entry`, `mid`, `senior`, `staff_plus`; checked by the API), `preferred_locations text[]`, `created_at`, `updated_at`.
-- A row is created on first sign-in. Email and Google sign-ins with the same verified email are linked **in Auth0** (account linking), so each person has one `auth_subject`; there is no `user_identities` table.
+- A row is created on first sign-in. Each sign-in method has its own `auth_subject`, so using both creates two users, even with the same email ([Auth and email](#auth-and-email)); there is no `user_identities` table.
 - The app role can't delete users or change `id`, `auth_subject` or `display_name`.
 
 #### `resumes`
-- `id`, `user_id`, `label` (defaults to the file name; shown in lists and used as the download name), `object_key` (unique R2 key), `content_type`, `size_bytes`, `is_default`, `deleted_at`, `created_at`, `updated_at`. No `original_filename`.
+- `id`, `user_id`, `label` (defaults to the file name; shown in lists and used as the download name), `object_key` (unique B2 object key), `content_type`, `size_bytes`, `is_default`, `deleted_at`, `created_at`, `updated_at`. No `original_filename`.
 - At most one default per user (partial unique index). A deleted resume can't be default: deleting the default clears `is_default` in the same statement, and the user has no default until they pick one.
 - The file is immutable: the app role may update only `label`, `is_default` and `deleted_at` (column-level grants), and there is no replace-file endpoint.
-- Soft delete only: a deleted resume is hidden from the list and picker, applications keep their link, and the R2 object stays. No permanent delete in v0.
+- Soft delete only: a deleted resume is hidden from the list and picker, applications keep their link, and the B2 object stays. No permanent delete in v0.
 
 #### `applications`
 - `id`, `user_id`, `confirmed_at` (NULL = draft), `title`, `company_name` (as entered or parsed), `location`, `work_arrangement` (enum `onsite` / `hybrid` / `remote`; NULL = not stated), `job_url`, `raw_posting_text` (kept after confirming, for re-parsing; NULL for manual entries), `resume_id` (composite FK to `resumes`; set when marking applied), `created_at`, `updated_at`.
@@ -182,7 +182,10 @@ Exact DDL, policies and grants are in [`schema.sql`](schema.sql). Its appendix h
 Implemented in: — (not yet)
 
 ## Auth and email
-- **Auth0 Free**, with a database connection (email + password, verified email required) and a Google connection. Staging and production have separate Auth0 tenants.
+- **Auth0 Free**, with a database connection (email + password, verified email required) and a Google connection. Set up by hand from the [runbook](../runbook.md#auth0).
+- **One tenant for both environments**, separated by application and API: staging and production each have their own web application and their own API with its own audience, so the production API rejects a staging token. Users, connections and Actions are shared. *Why:* Auth0 Free includes one tenant.
+- **Known limitation, no account linking:** signing in with email + password and with Google creates two separate Offerlens users, even with the same email. Auth0 Free doesn't offer linking, and avoiding this costs nothing with one user. Linking in the API is [deferred](#deferred-to-later-versions).
+- **Google sign-in is open to any Google account.** The OAuth client's "Testing" status doesn't limit it, because apps that request only basic scopes are exempt from the test-user list. Limiting sign-up would have to happen in Auth0 or the API.
 - The [web app](#web-app) runs the sign-in flow. The API is an OAuth2 resource server: it validates the JWT's issuer, audience and signature (via Auth0's JWKS), then maps `auth_subject` to `users.id` ([`users`](#users)).
 - 2FA would need a paid Auth0 plan or a provider switch (e.g. WorkOS).
 - **Why Auth0:** the best-documented managed provider, and its free tier covers v0. Auth is where a managed provider beats hand-rolling, and standard OIDC keeps a later switch mostly configuration.
@@ -219,14 +222,14 @@ Implemented in: — (not yet)
 Implemented in: — (not yet)
 
 ## File storage
-- **Cloudflare R2** buckets:
+- **Backblaze B2** (region US West) buckets:
   - `offerlens-files-staging` and `offerlens-files-prod`: private; object keys `users/{userId}/resume/{uuid}.pdf`.
   - `offerlens-backups`: CI writes to it with write-only credentials; lifecycle rules apply the [backup retention](#hosting-and-backups).
-- **Upload:** multipart through the API, which checks the type (PDF only in v0), the size (≤ 5 MB) and ownership, then writes with the AWS SDK for Java v2 (endpoint override). The key is recorded on the resume's row.
+- **Upload:** multipart through the API, which checks the type (PDF only in v0), the size (≤ 5 MB) and ownership, then writes with the AWS SDK for Java v2 (endpoint override). Versions after 2.29.52 send checksum headers that B2's guide says it doesn't accept, so set the SDK to send checksums only when required (or pin the version). The key is recorded on the resume's row.
 - **View:** a presigned GET URL valid for about 5 minutes, issued after ownership checks.
 - **Objects are immutable** and keys are never reused. Deleting a resume keeps its object.
-- **Verify in P2:** whether enabling R2 requires a payment method on file.
-- **Why R2:** free egress and S3 compatibility (standard SDK, presigned URLs, lifecycle rules), and a different provider from Neon, so backups survive a Neon problem.
+- **Limits:** no payment method is on file, which fixes every daily cap at $0: 10 GB stored, 1 GB of downloads a day and 2,500 Class B calls a day. At a cap, requests fail instead of costing money.
+- **Why B2:** sign-up without a card, hard daily caps, S3 compatibility (standard SDK, presigned URLs, lifecycle rules), and a different provider from Neon, so backups survive a Neon problem. Cloudflare R2 was the first choice, but enabling it goes through a checkout and it has only usage alerts, no hard limit.
 
 Implemented in: — (not yet)
 
@@ -238,13 +241,15 @@ Implemented in: — (not yet)
   | staging | `offerlens-web-staging`, `offerlens-api-staging` | every merge to `main` |
   | production | `offerlens-web-prod`, `offerlens-api-prod` | tag `v*` |
 
-  Each environment has its own Neon project, Auth0 tenant and R2 files bucket.
+  Each environment has its own Neon project, Auth0 application and API (in [one shared tenant](#auth-and-email)), and B2 files bucket.
 - **Scaling and billing:** no `min-instances` anywhere (an always-on instance exceeds the free tier). The web services use request-based billing. The API's billing mode is decided in P2: request-based works because parsing is synchronous; instance-based would only be needed if the parse queue returns.
 - **Cold starts:** Spring CDS and Cloud Run startup CPU boost; a GraalVM native image later.
 - **No custom domain** in v0: the apps use `*.run.app` URLs. The BFF calls the API server-to-server, so there are no cross-site cookie issues.
-- A **$1 budget alert** on the Google Cloud billing account.
+- **Google Cloud billing:** on the Free Trial until 2027-03-26, so nothing can be charged. To keep Offerlens running, upgrade to a paid account before then; the always-free tier continues after the upgrade.
+- **Two budgets**, set by hand (settings in the [runbook](../runbook.md#budgets)): a **$1 monthly alert** that shows real spend early, and a **spend cap of 40 a month on Cloud Run** (billing-account currency) that pauses it. The cap covers all four services and counts gross list-price cost, before the free tier, so it sits far above normal usage: it's a disaster stop, not a budget.
 - **Verify in P2:** Artifact Registry's free 0.5 GB against image sizes (with cleanup policies), and how long idle instances stay up.
 - **Why Cloud Run:** one platform and one deploy mechanism (a container image) for both apps, with scale to zero. The JVM API doesn't fit the 512 MB free tiers of simpler hosts.
+- **Why not AWS:** App Runner, its closest match to Cloud Run, closed to new customers on 2026-04-30. ECS/Fargate has no always-free compute. Lambda's always-free allowance would work, but Spring and Next.js need adapters there, so the apps would stop being plain containers. New accounts get a credit-based Free Plan that ends after 6 months or when the credits run out. The owner also already gets AWS experience elsewhere, so Google Cloud adds more learning. (Neon itself runs on AWS.)
 
 Implemented in: — (not yet)
 
@@ -265,20 +270,20 @@ Implemented in: — (not yet)
 - **Secrets:** deploy-time secrets in GitHub Environments (`staging`, `production`); runtime secrets in Secret Manager as one JSON bundle per service per environment, which stays within the 6 free secret versions.
 - **Rollback:** shift Cloud Run traffic to the previous revision. Migrations are forward-only.
 - **Images:** small (JRE-only or distroless for the API, Next.js standalone for web), with cleanup policies.
-- **Terraform**, minimal: Google Cloud (Cloud Run, Artifact Registry, Secret Manager, Workload Identity, IAM, budget alert) and the R2 buckets with their lifecycle rules. State lives in R2. Neon and Auth0 are set up by hand from a runbook.
+- **Terraform**, minimal: Google Cloud (Cloud Run, Artifact Registry, Secret Manager, Workload Identity, IAM) and the B2 buckets with their lifecycle rules. State lives in B2, provided its state locking works with Terraform ([open item](#open-items)). The Neon, Auth0 and Backblaze accounts and the Google Cloud project, billing, budgets and OAuth client are set up by hand from the [runbook](../runbook.md).
 - **Required checks:** each PR workflow ends with an always-running summary job (`web-ok`, `api-ok`) that passes when its jobs succeeded or were skipped. Branch protection on `main` requires those two, so a PR that touches only one app, or only docs, can still merge.
 - **Why:** building once and promoting means production runs exactly what staging tested, and keyless auth removes the most common CI credential leak.
 
 Implemented in: `.github/workflows/web.yml` and `api.yml` (PR checks; how they work: `.github/workflows/README.md`). The other workflows are not built yet.
 
 ## Observability
-- **Platform built-ins only:** Cloud Logging, Cloud Run metrics, Error Reporting with new-error emails, the providers' dashboards (Neon, Auth0, Groq, R2), and GitHub workflow-failure emails.
+- **Platform built-ins only:** Cloud Logging, Cloud Run metrics, Error Reporting with new-error emails, the providers' dashboards (Neon, Auth0, Groq, Backblaze), and GitHub workflow-failure emails.
 - No monitoring SDKs, no Actuator, no request IDs, no JSON logs, and no Cloud Monitoring alert policies (they're billed per condition).
 - **Nothing pings the API or database on a schedule:** it would keep Neon and Cloud Run awake.
 - **Smoke test** after each deploy:
   - the web sign-in page returns 200;
   - the API's OpenAPI spec endpoint returns 200;
-  - one authenticated call against staging touches the database, using a staging Auth0 test user.
+  - one authenticated call against staging touches the database, using a fictional Auth0 test user.
 - **Known gaps**, closed later in this order: JSON logs → request IDs → Sentry → health endpoints.
 
 Implemented in: — (not yet)
@@ -286,14 +291,16 @@ Implemented in: — (not yet)
 ## Testing
 **API, on every PR:**
 - **Unit:** JUnit 6 (the version Spring Boot manages) and AssertJ, for logic such as current-stage derivation, "no update · N days" and parse validation.
-- **Integration:** Testcontainers with Postgres (migrated by Flyway) and MinIO, never Neon or real R2. Covers every repository query, row-level security, the timeline query and migrations from scratch.
+- **Integration:** Testcontainers with Postgres 18 (the version Neon runs; migrated by Flyway) and MinIO, never Neon or real B2. Covers every repository query, row-level security, the timeline query and migrations from scratch.
 - **API slice and security:** MockMvc with Spring Security test JWTs, covering validation, Problem Details, auth required and the **cross-user suite**: user B using A's IDs gets 404 and A's data is unchanged. A route-listing check makes sure new endpoints can't be missed.
 - **Contract checks** ([API and contract](#api-and-contract)).
 
-**Database-level isolation tests:**
+**Database-level isolation tests** connect as `offerlens_app`, created without `BYPASSRLS`; as the owner they would pass or fail for the wrong reason:
 - user B sees and changes none of A's rows;
 - with no user set, queries return zero rows;
 - every private table has row-level security forced and a policy.
+
+**File storage on staging:** MinIO accepts the checksum headers that B2 may reject, so uploads and presigned downloads are also checked by hand on staging, against real B2, when file storage is built and after AWS SDK upgrades.
 
 **Web PRs** run lint, type-check and build only.
 
@@ -317,8 +324,8 @@ Implemented in: — (not yet)
 ## Deferred to later versions
 Not in v0:
 - **Product:** insights dashboard; URL capture and fetching; resume parsing and fit analysis; email-driven status updates (they add `origin` to events); browser extension; data export; account deletion; archiving applications; application deadline; application-level notes; season preference; a companies table; source, referral, level and track fields; event occurrence dates and upcoming events; editing the display name; landing page.
-- **Resumes:** DOCX uploads; a per-user resume limit with file purge. Account deletion and the resume limit must also delete the user's R2 objects.
-- **Platform:** 2FA; mobile and responsive layouts; a custom domain and Resend email ([switch triggers](#auth-and-email)); JSON logs, request IDs, Sentry and health endpoints ([order](#observability)).
+- **Resumes:** DOCX uploads; a per-user resume limit with file purge. Account deletion and the resume limit must also delete the user's B2 objects.
+- **Platform:** 2FA; account linking in the API (one user with several sign-in identities, matched by verified email, e.g. a `user_identities` table); mobile and responsive layouts; a custom domain and Resend email ([switch triggers](#auth-and-email)); JSON logs, request IDs, Sentry and health endpoints ([order](#observability)).
 - **Testing:** Playwright E2E, web component tests, Groq adapter tests and a live LLM eval.
 - **Background parse queue** (designed, not built), for moving parsing off the request:
   - a `parse_jobs` table, one row per draft, private like the other tables;
@@ -330,10 +337,20 @@ Not in v0:
 ## Open items
 | ID | Item |
 |---|---|
-| P2 | Decide the API's Cloud Run billing mode; choose the Groq model; verify HikariCP lets Neon scale to zero; check Artifact Registry size and idle instance lifetime; check whether R2 needs a payment method; confirm springdoc and other tools Spring Boot doesn't manage against Spring Boot 4.2 as they're added (Spring Boot 4.2.0, Gradle 9.9.3 and Java 25 were confirmed at the API scaffold). |
+| P2 | Decide the API's Cloud Run billing mode; choose the Groq model; verify HikariCP lets Neon scale to zero; check Artifact Registry size and idle instance lifetime; confirm that B2 supports Terraform's state locking, before the state bucket is created; check which error B2 returns at a cap; confirm springdoc and other tools Spring Boot doesn't manage against Spring Boot 4.2 as they're added (Spring Boot 4.2.0, Gradle 9.9.3 and Java 25 were confirmed at the API scaffold). |
 
 ## Revisions
 - 2026-12-07: Created from ADR-001…016 and the schema v1 design, which it replaces.
 - 2026-12-09: API scaffolded (SCRUM-30) on Spring Boot 4.2.0, Gradle 9.9.3 and Java 25. Java formatter chosen: google-java-format through Spotless, so `.editorconfig` now uses 2 spaces for Java. Unit tests use JUnit 6, which Spring Boot 4 manages, instead of JUnit 5.
 - 2026-12-14: Web app scaffolded (SCRUM-31) in a pnpm 12 workspace on Node 26, with Next.js 16.5 and shadcn/ui on Radix. Lint is Biome, not ESLint; no web formatter for now. TypeScript stays on 6.0, not 7: 7.0 has no compiler API, which Next.js's error reporting and tools such as `openapi-typescript` use.
 - 2026-12-19: PR checks built (SCRUM-32). `web.yml` and `api.yml` run on every PR instead of being path-filtered, skip their work when the app didn't change, and report through the required `web-ok` and `api-ok` checks. The API image build moved from `api.yml` to the staging deploy, where the images are built anyway. Dependabot version updates added.
+- 2026-12-25: Accounts set up by hand and recorded in the new [runbook](../runbook.md) (SCRUM-34).
+- 2026-12-25: One Auth0 tenant for both environments, separated by application and API audience, instead of a tenant each: Auth0 Free includes one.
+- 2026-12-25: No account linking in v0: Auth0 Free doesn't offer it, so email and Google sign-ins create separate users. Linking in the API added to Deferred.
+- 2026-12-25: Google Cloud stays on the Free Trial until March 2027, then needs an upgrade to a paid account.
+- 2026-12-25: Budgets are set by hand, not by Terraform, and a Cloud Run spend cap joins the $1 alert.
+- 2026-12-25: Recorded why not AWS for hosting.
+- 2026-12-25: Backblaze B2 replaces Cloudflare R2 for resumes and backups: no card needed and hard daily caps. Added the SDK checksum setting and a storage check on staging.
+- 2026-12-25: `offerlens_app` must be created with SQL, because Neon's console roles bypass row-level security.
+- 2026-12-25: Neon runs Postgres 18, so tests use a Postgres 18 container; isolation tests connect as `offerlens_app`.
+- 2026-12-25: Recorded that Google sign-in is open to any Google account, whatever the OAuth client's "Testing" status.
