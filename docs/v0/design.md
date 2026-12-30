@@ -1,11 +1,11 @@
 # Offerlens v0 design
 
-**Status:** Living document for v0 · **Last revised:** 2026-12-25
+**Status:** Living document for v0 · **Last revised:** 2026-12-30
 
 How this document works:
 - It records what is decided for v0 and why. Change it by editing in place and adding a dated line under [Revisions](#revisions).
 - Code is the source of truth for *what* and *how*. When code implements a section, shrink that section to its rules and fill in its `Implemented in:` line.
-- [`schema.sql`](schema.sql) is the DDL draft; it is deleted once every v0 table exists as a Flyway migration. A later version's doc (`docs/v1/design.md`, …) covers only what that version changes.
+- [`schema.sql`](schema.sql) is the DDL draft for the tables that have no Flyway migration yet; each part leaves it when its migration is written, and it is deleted once every v0 table exists as a migration. A later version's doc (`docs/v1/design.md`, …) covers only what that version changes.
 
 **Phases:** **P2** walking skeleton (repo setup, CI/CD, auth, first migration, staging deploy) · **P3** feature slices (resumes, applications, timeline) · **P4** harden and ship: all [success criteria](#success-criteria) pass, then tag `v0.1.0`.
 
@@ -99,7 +99,8 @@ Implemented in: [`apps/api`](../../apps/api) (stack and format check; the OpenAP
 
 ### Hosting and backups
 - **Neon Free Postgres**, one project per environment (`offerlens-staging`, `offerlens-prod`) in AWS `us-west-2`, running **Postgres 18**. CI never uses Neon.
-- **Scale to zero:** the HikariCP pool must let Neon suspend when idle: `minimumIdle=0`, a short idle timeout, and Neon's pooled connection string. Verify in P2.
+- **Scale to zero:** the HikariCP pool must let Neon suspend when idle: no idle connections kept, a short idle timeout, and no keepalive pings (HikariCP sends them every 2 minutes by default; Neon suspends after 5 idle minutes). Confirming that Neon really sleeps needs the deployed API ([open item](#open-items)).
+- **Pooler:** the API uses Neon's pooled connection string, which runs in transaction mode. It supports the Postgres driver's prepared statements, so they need no setting, but not session state such as a plain `SET`.
 - **Backups, three layers:**
   1. Neon's built-in point-in-time restore covers the last 6 hours.
   2. A nightly `pg_dump` of prod (read-only role) goes to B2 `offerlens-backups`; about 30 daily and 12 monthly copies are kept.
@@ -110,7 +111,8 @@ Implemented in: [`apps/api`](../../apps/api) (stack and format check; the OpenAP
 
 ### Migrations
 - Flyway, plain SQL, in `apps/api/src/main/resources/db/migration`, named `V<n>__<description>.sql`.
-- The pipeline applies them as the owner role `offerlens_owner` **before** the new API deploys. The app only validates the schema version on startup.
+- The pipeline applies them as the owner role `offerlens_owner` **before** the new API deploys.
+- **The API never migrates.** At every startup it runs Flyway's `validate` as `offerlens_app` and refuses to start if a migration is missing or was edited. A database that is *newer* than the API is accepted, so a rollback still starts. The app role can only read Flyway's history table. *Why not our own version query:* it needs the same access and wouldn't notice an edited migration.
 - Never edit a merged migration: forward-only, and breaking changes go expand → migrate → contract.
 - Tables arrive slice by slice: P2 = helpers, grants and `users`; P3 = `resumes`, `applications`, `event_types` + `application_events`. Each slice carries its own tables' row-level security and grants.
 - The roles `offerlens_owner` and `offerlens_app` are created once per Neon project from the [runbook](../runbook.md#neon), not by a migration.
@@ -118,30 +120,33 @@ Implemented in: [`apps/api`](../../apps/api) (stack and format check; the OpenAP
 ### Data access
 - Spring `JdbcClient`, one repository class per aggregate. SQL lives only in repositories (Java text blocks) and maps to Java records. No JPA/Hibernate.
 - There are no compile-time SQL checks, so every repository method is integration-tested ([Testing](#testing)).
+- Driver errors leave out SQL values (`logServerErrorDetail=false`), so a failed statement can't put an email in the logs.
 - **Why:** JPA's strengths (object graphs, cascading saves) barely matter for an append-mostly event log, and its generated SQL sits exactly on the queries this app depends on. With `JdbcClient` any Postgres feature is written directly.
 
 ### Tenant isolation
 Private tables hold one user's data: `users`, `resumes`, `applications`, `application_events`. `event_types` is global. Isolation is enforced twice:
-- **App level:** every repository method on a private table takes a `UserId` and filters by `user_id`. There are no unscoped methods for private tables.
+- **App level:** every repository method on a private table takes a `UserId` and filters by `user_id`. The only exception is sign-in: finding, creating and refreshing the email of a user take the Auth0 subject (`AuthSubject`) and filter by it, because our own id isn't known yet.
 - **Database level:** row-level security is **enabled and forced** on every private table, with policies of the form `user_id = app_user_id()` for reads and writes. A new private table gets its policy in the same migration.
-- **Per request:** each request's transaction starts with `SELECT set_config('app.user_id', ?, true)`, through one shared helper. The setting is transaction-local, so it works with Neon's transaction-mode pooler.
+- **Per request:** each request's transaction starts with `SELECT set_config('app.user_id', ?, true)`, through one shared helper (`UserTransaction`). The setting is transaction-local, so it works with Neon's transaction-mode pooler. The helper refuses to run inside another transaction, which would change the user halfway through.
 - **Fail closed:** `app_user_id()` uses `NULLIF(current_setting('app.user_id', true), '')`, so an unset or reset value matches no rows instead of erroring. (After a transaction-local value ends, a pooled connection reads it as `''`, which would fail a `uuid` cast.)
-- **Roles:** the API connects as `offerlens_app`: not the owner, no `BYPASSRLS`, least-privilege grants (exact grants in [`schema.sql`](schema.sql), section 8). It **must be created with SQL**: roles created in Neon's console, API or CLI join `neon_superuser`, which includes `BYPASSRLS` ([runbook](../runbook.md#neon)). `offerlens_owner` was created in the console, so it does bypass row-level security. A job that works across users would need its own, explicitly named role.
-- **Sign-in exception:** before our `users.id` is known, the API sets `app.auth_subject` from the validated token (read by `app_auth_subject()`), and the `users` policy also matches on `auth_subject`. Only that sign-in helper sets `app.auth_subject`.
+- **Roles:** the API connects as `offerlens_app`: not the owner, no `BYPASSRLS`, least-privilege grants (in each table's migration). It **must be created with SQL**: roles created in Neon's console, API or CLI join `neon_superuser`, which includes `BYPASSRLS` ([runbook](../runbook.md#neon)). `offerlens_owner` was created in the console, so it does bypass row-level security. A job that works across users would need its own, explicitly named role.
+- **Sign-in exception:** before our `users.id` is known, the API sets `app.auth_subject` from the validated token (read by `app_auth_subject()`), and the `users` policy also matches on `auth_subject`. Only the sign-in helper (`SignInTransaction`) sets `app.auth_subject`, and only code in its own package can use it.
 - **Why both layers:** each covers the other's failures. A forgotten `WHERE` is blocked by RLS; a connection that bypasses RLS (the owner, `pg_dump`) or a table missing its policy is still scoped by the app. App-level checks also give clean 404s.
 
 ### Data model
-Exact DDL, policies and grants are in [`schema.sql`](schema.sql). Its appendix holds the key queries, including the timeline queries for success criterion 5.
+Exact DDL, policies and grants are in the migrations for tables that exist (`users`), and in [`schema.sql`](schema.sql) for the rest. The appendix of `schema.sql` holds the key queries that aren't in a repository yet, including the timeline queries for success criterion 5.
 
 **Conventions**
-- Primary keys are UUIDv7, generated in Java. Exception: `event_types` is keyed by its text `code`.
+- Primary keys are UUIDv7, generated by Postgres (`DEFAULT uuidv7()`, built in since Postgres 18); Java reads a new id with `RETURNING id`. Exception: `event_types` is keyed by its text `code`. *Why Postgres:* Java 25 has no UUIDv7 generator, so generating them there would need our own code or a library.
 - Child private tables repeat `user_id`, guarded by a composite foreign key to the parent's `UNIQUE (id, user_id)`. Policies stay a per-row check, and a row can't be attached to another user's parent.
 - `updated_at` is kept by one shared `BEFORE UPDATE` trigger on mutable tables, never by app code; writes that would change nothing are skipped. `application_events` has no `updated_at`.
 - No stored derived values and no status column.
 
 #### `users`
-- `id`, `auth_subject` (Auth0 `sub`, unique), `email` (copy from Auth0 for display; written only when it changed), `display_name` (from Auth0/Google at first sign-in; not editable in v0), `onboarding_completed_at` (NULL = show onboarding; set when completed or skipped), `target_levels text[]` (`intern`, `new_grad_entry`, `mid`, `senior`, `staff_plus`; checked by the API), `preferred_locations text[]`, `created_at`, `updated_at`.
-- A row is created on first sign-in. Each sign-in method has its own `auth_subject`, so using both creates two users, even with the same email ([Auth and email](#auth-and-email)); there is no `user_identities` table.
+- Columns, policy and grants: [`V1__helpers_and_users.sql`](../../apps/api/src/main/resources/db/migration/V1__helpers_and_users.sql). Queries: `UserRepository`.
+- `email` is a copy from Auth0 for display, written only when it changed; a sign-in without an email keeps the stored one. `display_name` comes from Auth0/Google at the first sign-in and isn't editable in v0. `onboarding_completed_at` is set when onboarding is completed or skipped; NULL means show it. The API checks `target_levels` (`TargetLevel`).
+- A row is created on first sign-in. Two simultaneous first sign-ins give one row: the insert does nothing on conflict, and the row is read again.
+- Each sign-in method has its own `auth_subject`, so using both creates two users, even with the same email ([Auth and email](#auth-and-email)); there is no `user_identities` table.
 - The app role can't delete users or change `id`, `auth_subject` or `display_name`.
 
 #### `resumes`
@@ -179,7 +184,7 @@ Exact DDL, policies and grants are in [`schema.sql`](schema.sql). Its appendix h
 - **Deletes:** applications and events are hard-deleted (an application's events go with it); resumes are soft-deleted.
 - Not in the v0 schema: `parse_jobs`, a companies table, anything for account deletion ([Deferred](#deferred-to-later-versions)).
 
-Implemented in: — (not yet)
+Implemented in: [`db/migration`](../../apps/api/src/main/resources/db/migration) (helpers and `users`), [`database/FlywayConfiguration`](../../apps/api/src/main/java/com/offerlens/api/database/FlywayConfiguration.java) (startup validation), [`user`](../../apps/api/src/main/java/com/offerlens/api/user) (transaction helpers, `UserRepository`, sign-in) and [`application.properties`](../../apps/api/src/main/resources/application.properties) (connection pool). The other tables, backups and the pipeline's migration step are not built yet.
 
 ## Auth and email
 - **Auth0 Free**, with a database connection (email + password, verified email required) and a Google connection. Set up by hand from the [runbook](../runbook.md#auth0).
@@ -295,10 +300,12 @@ Implemented in: — (not yet)
 - **API slice and security:** MockMvc with Spring Security test JWTs, covering validation, Problem Details, auth required and the **cross-user suite**: user B using A's IDs gets 404 and A's data is unchanged. A route-listing check makes sure new endpoints can't be missed.
 - **Contract checks** ([API and contract](#api-and-contract)).
 
+**Shared test database:** all test classes share one Postgres container with the same two roles as Neon, created before Flyway runs. Migrations run as `offerlens_owner`; the application and the isolation tests connect as `offerlens_app`. `./gradlew bootTestRun` uses the same setup to run the API locally.
+
 **Database-level isolation tests** connect as `offerlens_app`, created without `BYPASSRLS`; as the owner they would pass or fail for the wrong reason:
 - user B sees and changes none of A's rows;
 - with no user set, queries return zero rows;
-- every private table has row-level security forced and a policy.
+- every table has row-level security enabled, forced and a policy, unless it is on a short list of global tables. The check reads the database catalog, so a new table can't be forgotten.
 
 **File storage on staging:** MinIO accepts the checksum headers that B2 may reject, so uploads and presigned downloads are also checked by hand on staging, against real B2, when file storage is built and after AWS SDK upgrades.
 
@@ -308,7 +315,7 @@ Implemented in: — (not yet)
 
 **Success criterion 4** is checked by hand in P4 on staging, and the result is recorded in the README.
 
-**Schema draft validation (2026-12-02):** [`schema.sql`](schema.sql) passed 20/20 checks on PostgreSQL 16, run as `offerlens_app`. What it verified is the integration-test checklist for P2 and P3:
+**Schema draft validation (2026-12-02):** [`schema.sql`](schema.sql) passed 20/20 checks on PostgreSQL 16, run as `offerlens_app`. What it verified is the integration-test checklist for P2 and P3 (the `users` items are now covered by tests):
 - sign-in creates a user from the Auth0 subject alone; an unchanged email refresh writes nothing;
 - the dashboard query returns draft states, current stage, applied date and "no update";
 - a same-date reorder swaps positions (deferred unique constraint), and two events can't share a date and position;
@@ -319,7 +326,7 @@ Implemented in: — (not yet)
 - `event_types` is read-only, and `users.id` / `auth_subject` can't change, for the app role;
 - the `updated_at` trigger fires; deleting an application deletes its events.
 
-Implemented in: — (not yet)
+Implemented in: [`apps/api/src/test`](../../apps/api/src/test/java/com/offerlens/api) (shared test database, migration, app role, row-level security, `users` and sign-in tests). MockMvc, the cross-user API suite, MinIO and the contract checks are not built yet.
 
 ## Deferred to later versions
 Not in v0:
@@ -337,7 +344,7 @@ Not in v0:
 ## Open items
 | ID | Item |
 |---|---|
-| P2 | Decide the API's Cloud Run billing mode; choose the Groq model; verify HikariCP lets Neon scale to zero; check Artifact Registry size and idle instance lifetime; confirm that B2 supports Terraform's state locking, before the state bucket is created; check which error B2 returns at a cap; confirm springdoc and other tools Spring Boot doesn't manage against Spring Boot 4.2 as they're added (Spring Boot 4.2.0, Gradle 9.9.3 and Java 25 were confirmed at the API scaffold). |
+| P2 | Decide the API's Cloud Run billing mode; choose the Groq model; confirm on the deployed API that Neon scales to zero (the pool settings are in place) and that Flyway's startup `validate` works through Neon's pooler (it sends a `SET ROLE`); check Artifact Registry size and idle instance lifetime; confirm that B2 supports Terraform's state locking, before the state bucket is created; check which error B2 returns at a cap; confirm springdoc and other tools Spring Boot doesn't manage against Spring Boot 4.2 as they're added (Spring Boot 4.2.0, Gradle 9.9.3 and Java 25 were confirmed at the API scaffold). |
 
 ## Revisions
 - 2026-12-07: Created from ADR-001…016 and the schema v1 design, which it replaces.
@@ -354,3 +361,8 @@ Not in v0:
 - 2026-12-25: `offerlens_app` must be created with SQL, because Neon's console roles bypass row-level security.
 - 2026-12-25: Neon runs Postgres 18, so tests use a Postgres 18 container; isolation tests connect as `offerlens_app`.
 - 2026-12-25: Recorded that Google sign-in is open to any Google account, whatever the OAuth client's "Testing" status.
+- 2026-12-30: First migration and tenant isolation built (SCRUM-36): shared helpers, `users`, the transaction helpers, sign-in and their tests. `schema.sql` now holds only what has no migration yet.
+- 2026-12-30: Postgres generates the UUIDv7 keys, not Java: Postgres 18 has `uuidv7()` built in, and Java 25 has no equivalent.
+- 2026-12-30: The API checks the schema at startup with Flyway's `validate`, as the app role with read-only access to the history table.
+- 2026-12-30: Sign-in methods take the Auth0 subject instead of a `UserId`, the one exception to app-level scoping. Sign-in handles two simultaneous first sign-ins, which the drafted query didn't.
+- 2026-12-30: The API runs locally with `./gradlew bootTestRun` on a throwaway Postgres container; the full local setup is SCRUM-40.
