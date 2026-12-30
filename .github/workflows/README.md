@@ -10,7 +10,7 @@ Both run on **every** pull request and have the same three jobs:
    - api: `apps/api/**`, `api.yml`.
 2. **The heavy job** runs only if something relevant changed; otherwise it is skipped.
    - `web.yml` → `build`: `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm build` (Node 26, pnpm from the root `packageManager`).
-   - `api.yml` → `check`: wrapper-jar validation, then `./gradlew check` in `apps/api` (JDK 25 Temurin; Spotless format check, compile, tests).
+   - `api.yml` → `check`: wrapper-jar validation, then `./gradlew check` in `apps/api` (JDK 25 Temurin; Spotless format check, compile, tests). The integration tests start Postgres in Docker, which GitHub's Linux runners include.
 3. **The summary job** (`web-ok`, `api-ok`) always runs. It passes when every job it needs succeeded or was skipped, and fails if any failed or was cancelled.
 
 **`web-ok` and `api-ok` are the required checks** in `main`'s branch protection. Why not filter the whole workflow with `on.pull_request.paths`? A required check from a workflow that never starts stays "Expected" forever and blocks the merge. A summary job always reports, and it also catches a heavy job that failed, which a plain skipped-or-passed rule would miss.

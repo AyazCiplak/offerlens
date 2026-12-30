@@ -2,7 +2,7 @@
 
 **Your job search, as data.** A personal job-application tracker that keeps a complete, structured history of every application, so patterns in your search can be analysed honestly over time.
 
-> **Status: in development.** Architecture and data model are decided (see the [v0 design document](docs/v0/design.md)). The walking skeleton (repo setup, CI/CD, auth, first migration, staging deploy) is next.
+> **Status: in development.** Architecture and data model are decided (see the [v0 design document](docs/v0/design.md)). The walking skeleton (repo setup, CI/CD, auth, first migration, staging deploy) is in progress.
 
 ---
 
@@ -64,7 +64,7 @@ docs/v0/               v0 design document and schema draft
 ```
 
 ## Data model (v0, draft)
-Five tables: `users`, `resumes`, `applications` (including drafts), `event_types` (lookup) and `application_events` (the event log). Current stage, applied date and "no update" are **derived from events at read time**, never stored. Every private row is protected by row-level security. Details: [Data model](docs/v0/design.md#data-model) and the SQL draft, [`docs/v0/schema.sql`](docs/v0/schema.sql).
+Five tables: `users`, `resumes`, `applications` (including drafts), `event_types` (lookup) and `application_events` (the event log). Current stage, applied date and "no update" are **derived from events at read time**, never stored. Every private row is protected by row-level security. Details: [Data model](docs/v0/design.md#data-model), the [migrations](apps/api/src/main/resources/db/migration) (`users` so far) and the SQL draft for the rest, [`docs/v0/schema.sql`](docs/v0/schema.sql).
 
 ## Getting started
 Local setup instructions arrive with the walking skeleton (target: running locally in under 10 minutes).

@@ -9,7 +9,7 @@ What exists in each external service, the settings that matter, and how to recre
 | Service | Exists (2026-12-25) | Not created yet |
 |---|---|---|
 | [Google Cloud](#google-cloud) | Project, billing, two budgets, OAuth client for Auth0 | Everything Terraform manages (SCRUM-35) |
-| [Neon](#neon) | Staging and production projects, database, two roles each | Tables and grants (Flyway, from SCRUM-36) |
+| [Neon](#neon) | Staging and production projects, database, two roles each | Tables and grants (the migrations first run there in SCRUM-37) |
 | [Auth0](#auth0) | One tenant, two connections, a test user | Web app and API registrations per environment (SCRUM-38) |
 | [Backblaze B2](#backblaze-b2) | Account | Buckets and keys (SCRUM-35) |
 

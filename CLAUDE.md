@@ -5,13 +5,13 @@ Instructions for Claude Code in this repository. Keep this file short and curren
 ## What this is
 Offerlens is a personal job-application tracker for software engineers. Applications and their progress are stored as an **event log**, so the full history can be analysed later. It's a learning and end-to-end delivery project: visible, hand-built layers are preferred over services that hide them.
 
-**Status:** walking skeleton (P2) in progress. `apps/api` and `apps/web` are scaffolded; `packages/*` and `infra/` are placeholders until scaffolded.
+**Status:** walking skeleton (P2) in progress. `apps/api` (with the `users` table and sign-in logic, no endpoints yet) and `apps/web` are scaffolded; `packages/*` and `infra/` are placeholders until scaffolded.
 
 ## Read before changing anything
 | Topic | Source of truth |
 |---|---|
 | v0 scope, design decisions and why | [`docs/v0/design.md`](docs/v0/design.md) |
-| Database schema and key queries | [`docs/v0/schema.sql`](docs/v0/schema.sql) until every v0 table exists as a Flyway migration; then the migrations |
+| Database schema and key queries | The Flyway migrations and repositories for what exists (`users`); [`docs/v0/schema.sql`](docs/v0/schema.sql) for tables without a migration yet |
 | Accounts and settings made by hand (Google Cloud, Neon, Auth0, Backblaze) | [`docs/runbook.md`](docs/runbook.md) |
 
 **One source of truth per fact.** Each fact lives in one place (the table above says where); other docs link to it instead of restating it. Short summaries (in this file, the README) must name their source, and the source wins. When two places disagree, fix the copy or replace it with a link.
@@ -20,7 +20,7 @@ If a task would contradict the design doc, **stop and say so** instead of workin
 - Edit `docs/vN/design.md` in place and add a dated line under `## Revisions`.
 - When code implements a section, shrink the section to its rules plus a pointer to the code (`Implemented in: …`).
 - No ADRs. A new version's doc (`docs/v1/design.md`, …) covers only what that version changes.
-- Delete `docs/v0/schema.sql` once all v0 tables exist as migrations.
+- When a table gets its migration, remove its parts from `docs/v0/schema.sql`. Delete the file once all v0 tables exist as migrations.
 
 ## Layout
 ```
@@ -36,7 +36,7 @@ docs/v0/              v0 design doc and schema draft (one folder per product ver
 To be filled in during P2 as each part is scaffolded. Keep this section accurate.
 ```
 # web (from the repo root, needs Node 26 + pnpm): pnpm install · pnpm dev · pnpm lint (Biome, fails on warnings) · pnpm typecheck · pnpm build
-# api (from apps/api, needs JDK 25): ./gradlew spotlessApply (format; run before check) · ./gradlew check (format check + tests) · ./gradlew bootRun
+# api (from apps/api, needs JDK 25 + Docker running): ./gradlew spotlessApply (format; run before check) · ./gradlew check (format check + tests) · ./gradlew bootTestRun (run locally with a throwaway Postgres)
 # contract: regenerate openapi.json + api-client; CI fails on any diff
 # CI: every PR runs web.yml and api.yml (.github/workflows/README.md); web-ok and api-ok must pass
 ```
@@ -46,12 +46,12 @@ Next.js changes often between versions: check the version-matched docs in `apps/
 - **apps/web has no business logic and never touches the database.** It renders pages, holds the session (httpOnly cookie, Auth0 via OIDC), and calls the API only through `packages/api-client`.
 - **apps/api owns all logic and data.** Data access uses Spring `JdbcClient`; SQL lives only in repository classes (Java text blocks), mapped to Java records. No JPA/Hibernate.
 - **Tenant isolation is enforced twice** ([Tenant isolation](docs/v0/design.md#tenant-isolation)):
-  - Every repository method on a private table takes a `UserId` and filters by `user_id` explicitly.
-  - Every request's database work runs in a transaction that starts with `SELECT set_config('app.user_id', ?, true)` (one shared helper). Postgres row-level security does the rest.
+  - Every repository method on a private table takes a `UserId` and filters by `user_id` explicitly. Only sign-in methods take an `AuthSubject` instead.
+  - Every request's database work runs in a transaction that starts with `SELECT set_config('app.user_id', ?, true)` (one shared helper, `UserTransaction`). Postgres row-level security does the rest.
   - The API connects as `offerlens_app`, never as the table owner.
-- **Migrations** ([Migrations](docs/v0/design.md#migrations)): Flyway files in `apps/api/src/main/resources/db/migration`, named `V<n>__<description>.sql`. **Never edit a migration that has been merged**; fix forward with a new one. Breaking changes go expand → migrate → contract. Migrations run in the pipeline, not on app startup.
+- **Migrations** ([Migrations](docs/v0/design.md#migrations)): Flyway files in `apps/api/src/main/resources/db/migration`, named `V<n>__<description>.sql`. **Never edit a migration that has been merged**; fix forward with a new one. Breaking changes go expand → migrate → contract. Migrations run in the pipeline; the app only validates them on startup.
 - **The event log is the source of truth.** No status column. Current stage, applied date and "no update · N days" are derived at read time, never stored.
-- **Schema conventions:** UUIDv7 primary keys generated in Java; child private tables repeat `user_id` with a composite foreign key to their parent; `updated_at` is set by the shared trigger (never by app code); applications and events are hard-deleted; resumes are immutable and soft-deleted.
+- **Schema conventions:** UUIDv7 primary keys generated by Postgres (`DEFAULT uuidv7()`); child private tables repeat `user_id` with a composite foreign key to their parent; `updated_at` is set by the shared trigger (never by app code); applications and events are hard-deleted; resumes are immutable and soft-deleted.
 - **Dates:** "today" means the user's local date sent by the client, never the server's UTC date.
 - **API contract** ([API and contract](docs/v0/design.md#api-and-contract)): code-first OpenAPI (springdoc); `/api/v1`; additive changes only; errors as RFC 9457 Problem Details. Commit the regenerated `openapi.json` and client with the change.
 - **LLM** ([Paste-to-parse](docs/v0/design.md#paste-to-parse)): only pasted posting text goes to the LLM, through the `PostingParser` interface. Never send resumes, emails or profile data. Tests use `FixturePostingParser`; no live LLM calls in tests or CI.
